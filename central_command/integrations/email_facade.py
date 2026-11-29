@@ -132,6 +132,16 @@ async def _call_google(google, payload: dict, timeout: float) -> dict:
         ) from e
 
 
+def min_list_interval_seconds() -> float:
+    """The least time the mail feed leaves between two lists on this
+    deployment's provider: Google's MCP servers meter every search against a
+    daily request quota (`settings.google_mcp_poll_seconds`); no other provider
+    has a floor."""
+    if _exchange() is None and settings.google_provider == "mcp":
+        return max(0.0, settings.google_mcp_poll_seconds)
+    return 0.0
+
+
 def lists_whole_conversations() -> bool:
     """True when this deployment's list is built from a CONVERSATION search:
     Google's MCP servers (DL-237) return every message of a matching thread,

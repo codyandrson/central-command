@@ -4,6 +4,21 @@ Public what-changed record for Central Command. One entry per release or
 notable landing, newest first. The development journal behind these entries
 (incidents, milestone write-ups) is a private instance document.
 
+## 2026-11-29 — v2.140.0: on Google's MCP provider the mail feed lists at most every ten minutes
+
+- **Why.** v2.139.1 named the wrong cause. Its own request count showed no thread reads at
+  all: the daily allowance was spent by the search. Google's Gmail quota page says one
+  `search_threads` call counts as 10 of the 5,000 requests a day the Standard Tier allows, so a
+  deployment has 500 mail searches a day, and a list a minute spent them in seven hours on
+  three days running. Mail then stopped until Google's reset at midnight Pacific.
+- **The floor.** New setting `CC_GOOGLE_MCP_POLL_SECONDS` (default 600): on the MCP provider
+  `feed.poll_once` sends no list sooner than that after the last one, whichever poller asks
+  (the feed loop or the heartbeat's `feed.poll`), and returns zero counts with `not_due`. At
+  the default the feed spends 1,440 of the 5,000 requests. The operator's ruling, 2026-11-29:
+  Gmail only. Exchange, the REST client and n8n have no floor and keep `CC_FEED_POLL_SECONDS`.
+- **Not built.** A one-request check for new mail (`list_labels` reports the inbox's message
+  counts) that would let the feed search only on a change; it was not tried against Google.
+
 ## 2026-11-27 — v2.139.1: the mail poll on Google's MCP server stops re-reading long threads every minute; a rate limit names its quota
 
 - **Why.** Google's free tier for its Gmail MCP server is a daily request count. Seven hours

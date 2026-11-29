@@ -365,6 +365,14 @@ class Settings(BaseSettings):
     google_refresh_token: str = ""
     google_mcp_gmail_url: str = "https://gmailmcp.googleapis.com/mcp/v1"
     google_mcp_calendar_url: str = "https://calendarmcp.googleapis.com/mcp/v1"
+    # The least time between two mail-feed lists on the MCP provider, whichever
+    # poller asks (the feed loop or the heartbeat's `feed.poll`). Google counts
+    # one `search_threads` as 10 of the 5,000 requests a day its Standard Tier
+    # allows, so 500 searches a day: a list a minute spent the day's allowance in
+    # seven hours and mail then stopped until Google's reset (2026-11-27 to 29).
+    # 600 s is 144 lists, 1,440 requests. This is about Google's MCP quota only:
+    # Exchange, the REST client and n8n keep `feed_poll_seconds`.
+    google_mcp_poll_seconds: float = 600.0
 
     # Web fetch (D-web-read): an ungated read, granted only via the `web-read`
     # pack. The cert/key/CA-bundle settings configure ONE outbound identity for

@@ -188,3 +188,45 @@ async def test_live_facade_lists_refs(monkeypatch):
     monkeypatch.setattr(settings, "email_facade_token", live.email_facade_token)
     refs = await email_facade.list_refs("newer_than:2d")
     assert all(set(r) >= {"uuid", "conversation_id"} for r in refs)
+
+
+async def test_the_mcp_provider_lists_no_oftener_than_its_floor(monkeypatch):
+    """Google counts one search as 10 of 5,000 requests a day, and two pollers
+    call `poll_once`: a poll inside the floor sends nothing, whoever asks. No
+    other provider has a floor (the operator, 2026-11-29: Gmail only)."""
+    calls = []
+
+    async def _list(query):
+        calls.append(query)
+        return []
+
+    monkeypatch.setattr(feed.email_facade, "list_refs", _list)
+    monkeypatch.setattr(feed, "_last_list", None)
+    clock = [1000.0]
+    monkeypatch.setattr(feed.time, "monotonic", lambda: clock[0])
+
+    monkeypatch.setattr(feed.email_facade, "min_list_interval_seconds", lambda: 600.0)
+    assert "not_due" not in await feed.poll_once()
+    clock[0] += 599
+    assert (await feed.poll_once())["not_due"] is True
+    assert len(calls) == 1
+    clock[0] += 1
+    assert "not_due" not in await feed.poll_once()
+    assert len(calls) == 2
+
+    monkeypatch.setattr(feed.email_facade, "min_list_interval_seconds", lambda: 0.0)
+    await feed.poll_once()
+    await feed.poll_once()
+    assert len(calls) == 4
+
+
+def test_only_the_mcp_provider_has_a_list_floor(monkeypatch):
+    from central_command.config import settings
+    from central_command.integrations import email_facade
+
+    monkeypatch.setattr(email_facade, "_exchange", lambda: None)
+    for provider, floor in (("n8n", 0.0), ("native", 0.0), ("mcp", 600.0)):
+        monkeypatch.setattr(settings, "google_provider", provider)
+        assert email_facade.min_list_interval_seconds() == floor
+    monkeypatch.setattr(email_facade, "_exchange", lambda: object())
+    assert email_facade.min_list_interval_seconds() == 0.0  # Exchange reads the mail

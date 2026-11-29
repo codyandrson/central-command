@@ -34,9 +34,26 @@ _refused: set[str] = set()
 _DOWN_AFTER = 3
 
 
+# When the last list was sent (monotonic), for a provider with a floor.
+_last_list: float | None = None
+
+
 async def poll_once() -> dict:
     """One sweep: list refs → skip already-enrolled → fetch + enroll the rest.
-    Returns {refs, new, enrolled, skipped} counts."""
+    Returns {refs, new, enrolled, skipped} counts.
+
+    A provider may set a floor between two lists (`min_list_interval_seconds`:
+    Google's MCP servers, whose daily quota a list a minute spends by morning).
+    A poll that comes sooner sends nothing and returns zero counts with
+    `not_due`. The floor is held HERE because two pollers call this function
+    (the loop below and the heartbeat's `feed.poll`), and it counts from the
+    last list SENT, failed or not: Google counts a failed call too."""
+    global _last_list
+    floor = email_facade.min_list_interval_seconds()
+    now = time.monotonic()
+    if floor and _last_list is not None and now - _last_list < floor:
+        return {"refs": 0, "new": 0, "enrolled": 0, "skipped": 0, "not_due": True}
+    _last_list = now
     refs = await email_facade.list_refs(settings.feed_query)
     by_ledger_id = {ledger.ref_message_id(r): r for r in refs}
     known = await repo.existing_message_ids(list(by_ledger_id))
@@ -108,6 +125,7 @@ class FeedPoller:
             "running": self.running,
             "query": settings.feed_query,
             "poll_seconds": settings.feed_poll_seconds,
+            "min_list_seconds": email_facade.min_list_interval_seconds(),
             "last_result": self.last_result,
             "last_error": self.last_error,
         }
@@ -137,8 +155,9 @@ class FeedPoller:
         while not self._stopping.is_set():
             try:
                 result = await poll_once()
-                self.last_result = result
-                self.last_error = None
+                if not result.get("not_due"):  # keep the last real poll's counts
+                    self.last_result = result
+                    self.last_error = None
                 # The append-only log records occurrences, not heartbeats: an
                 # empty poll every minute forever is noise, not audit.
                 if result["enrolled"]:
