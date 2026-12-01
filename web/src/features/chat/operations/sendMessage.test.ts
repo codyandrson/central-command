@@ -1,6 +1,6 @@
 /** Tests for sendMessage — message building and RPC sending. */
 import { describe, it, expect, vi } from 'vitest';
-import { appendUploadManifest, applyVoiceTTSHint, buildUserMessage, sendChatMessage } from './sendMessage';
+import { appendUploadManifest, applyVoiceTTSHint, assertAttachmentsDeliverable, buildUserMessage, sendChatMessage } from './sendMessage';
 import type { OutgoingUploadPayload, UploadAttachmentDescriptor } from '../types';
 
 function makeUploadPayload(overrides: Partial<OutgoingUploadPayload> = {}): OutgoingUploadPayload {
@@ -258,23 +258,51 @@ describe('sendChatMessage', () => {
 
   it('injects sanitized upload manifest data into outgoing message body', async () => {
     const rpc = vi.fn().mockResolvedValue({});
+    const full = makeUploadPayload();
+    // Only inline descriptors can be sent (see the refusal tests below).
+    const uploadPayload = { ...full, descriptors: [full.descriptors[0]] };
 
     await sendChatMessage({
       rpc,
       sessionKey: 's1',
       text: 'with attachment metadata',
-      uploadPayload: makeUploadPayload(),
+      images: [{ id: 'att-inline', mimeType: 'image/png', content: 'YmFzZTY0LWJ5dGVz', preview: '', name: 'small.png' }],
+      uploadPayload,
       idempotencyKey: 'k1',
     });
 
     const sentMessage = rpc.mock.calls[0][1].message as string;
     const attachments = extractManifestAttachments(sentMessage);
     expect(sentMessage).toContain('<nerve-upload-manifest>');
-    expect(sentMessage).toContain('capture.mov');
+    expect(sentMessage).toContain('small.png');
     expect(attachments[0].inline?.base64).toBe('');
     expect(attachments[0].inline?.previewUrl).toBeUndefined();
     expect(attachments[0].inline?.base64Bytes).toBe(12);
-    expect(attachments[1].origin).toBe('server_path');
+    expect(rpc.mock.calls[0][1].attachments).toHaveLength(1);
+  });
+
+  it('refuses a file reference: the API reads only `attachments`, so the agent would get a path and no content', async () => {
+    const rpc = vi.fn().mockResolvedValue({});
+
+    await expect(sendChatMessage({
+      rpc,
+      sessionKey: 's1',
+      text: 'look at this',
+      uploadPayload: makeUploadPayload(),
+      images: [{ id: 'att-inline', mimeType: 'image/png', content: 'b64', preview: '', name: 'small.png' }],
+      idempotencyKey: 'k1',
+    })).rejects.toThrow(/capture\.mov.*file reference/);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it('refuses an inline descriptor that has no matching entry in `attachments`', () => {
+    const full = makeUploadPayload();
+    const uploadPayload = { ...full, descriptors: [full.descriptors[0]] };
+    expect(() => assertAttachmentsDeliverable(undefined, uploadPayload)).toThrow(/would not reach the agent/);
+    expect(() => assertAttachmentsDeliverable(
+      [{ id: 'att-inline', mimeType: 'image/png', content: 'b64', preview: '', name: 'small.png' }],
+      uploadPayload,
+    )).not.toThrow();
   });
 
   it('applies voice TTS hint to voice messages', async () => {

@@ -56,6 +56,29 @@ export function appendUploadManifest(
   return `${text}\n\n${UPLOAD_MANIFEST_OPEN}${JSON.stringify(manifest)}${UPLOAD_MANIFEST_CLOSE}`;
 }
 
+/**
+ * An attachment reaches the agent as content, or the send fails: there is no
+ * third state (`central_command/api/attachments.py`). The API only ever reads
+ * the RPC `attachments` field, so an upload descriptor with no matching entry
+ * there (a `file_reference`: a host path the agent cannot open) would arrive as
+ * a manifest line and nothing else. Refuse it here, before a turn exists.
+ */
+export function assertAttachmentsDeliverable(
+  images?: ImageAttachment[],
+  uploadPayload?: OutgoingUploadPayload,
+): void {
+  const descriptors = uploadPayload?.descriptors ?? [];
+  const reference = descriptors.find((d) => d.mode !== 'inline');
+  if (reference) {
+    throw new Error(
+      `"${reference.name}" is attached as a file reference, and Central Command cannot deliver a file by reference. Remove it and attach the file itself with the paperclip, or drag it in.`,
+    );
+  }
+  if (descriptors.length > 0 && descriptors.length !== (images?.length ?? 0)) {
+    throw new Error('An attachment would not reach the agent as content, so the message was not sent. Remove it and attach it again.');
+  }
+}
+
 // ─── RPC type alias ────────────────────────────────────────────────────────────
 type RpcFn = (method: string, params: Record<string, unknown>) => Promise<unknown>;
 
@@ -114,6 +137,8 @@ export async function sendChatMessage(params: {
   idempotencyKey: string;
 }): Promise<ChatSendAck> {
   const { rpc, sessionKey, text, images, uploadPayload, idempotencyKey } = params;
+
+  assertAttachmentsDeliverable(images, uploadPayload);
 
   const messageWithManifest = appendUploadManifest(text, uploadPayload);
 

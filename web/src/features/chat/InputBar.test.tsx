@@ -296,7 +296,10 @@ describe('InputBar', () => {
     expect(screen.queryByRole('button', { name: /Browse by path/i })).not.toBeInTheDocument();
   });
 
-  it('stages workspace file add-to-chat requests as server_path file references for the active workspace agent', async () => {
+  it('stages workspace file add-to-chat requests as server_path file references, but refuses to send one', async () => {
+    // A file reference is a host path the agent cannot open and the API never
+    // reads (it only reads `attachments`), so sending one would be the third
+    // state the attachment rule forbids: refuse, keep the draft and the file.
     const onSend = vi.fn();
     const ref = createRef<InputBarHandle>();
     render(<InputBar ref={ref} onSend={onSend} isGenerating={false} />);
@@ -306,57 +309,26 @@ describe('InputBar', () => {
       expect(fileInput.accept).toBe('*/*');
     });
 
-    await (ref.current as InputBarHandle & {
-      addWorkspacePath: (path: string, kind: 'file' | 'directory', agentId?: string) => Promise<void>;
-    } | null)?.addWorkspacePath('attach-me.png', 'file', 'agent-research');
+    await ref.current?.addWorkspacePath('attach-me.png', 'file', 'agent-research');
 
     await waitFor(() => {
       expect(screen.getAllByText('attach-me.png')).toHaveLength(1);
       expect(screen.getByText('Local File')).toBeInTheDocument();
-      expect(screen.queryByText('Path Ref')).not.toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByLabelText('Send message'));
 
     await waitFor(() => {
-      expect(onSend).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(/cannot deliver a file by reference/i)).toBeInTheDocument();
     });
-
-    const [, attachments, uploadPayload] = onSend.mock.calls[0] as [
-      string,
-      Array<{ mimeType: string; content: string; name: string }>?,
-      {
-        descriptors: Array<{
-          origin: string;
-          mode: string;
-          reference?: { kind: string; path: string; uri: string };
-        }>;
-      }?,
-    ];
-
-    expect(attachments).toBeUndefined();
-    expect(uploadPayload?.descriptors[0]).toMatchObject({
-      origin: 'server_path',
-      mode: 'file_reference',
-      name: 'attach-me.png',
-      mimeType: 'image/png',
-      reference: {
-        kind: 'local_path',
-        path: '/workspace/attach-me.png',
-        uri: 'file:///workspace/attach-me.png',
-      },
-    });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(screen.getAllByText('attach-me.png')).toHaveLength(1);
 
     const resolveCall = vi.mocked(global.fetch).mock.calls.find(([input]) => String(input).includes('/api/upload-reference/resolve'));
-    expect(resolveCall).toBeDefined();
     expect(JSON.parse(String((resolveCall?.[1] as RequestInit | undefined)?.body ?? '{}'))).toMatchObject({
       path: 'attach-me.png',
       agentId: 'agent-research',
     });
-
-    const fetchUrls = vi.mocked(global.fetch).mock.calls.map(([input]) => String(input));
-    expect(fetchUrls.some((url) => url.includes('/api/upload-reference/resolve'))).toBe(true);
-    expect(fetchUrls.some((url) => url.includes('/api/files/resolve'))).toBe(false);
   });
 
   it('adds workspace directories to chat as path context', async () => {
@@ -456,7 +428,7 @@ describe('InputBar', () => {
     expect(screen.getByText('contract.pdf')).toBeInTheDocument();
   });
 
-  it('stages browser uploads into file-reference descriptors before send', async () => {
+  it('sends a browser-uploaded image as an inline attachment, never through the upload-reference import', async () => {
     const onSend = vi.fn();
     render(<InputBar onSend={onSend} isGenerating={false} />);
 
@@ -479,7 +451,7 @@ describe('InputBar', () => {
       expect(onSend).toHaveBeenCalledTimes(1);
     });
 
-    expect(compressImage).not.toHaveBeenCalled();
+    expect(compressImage).toHaveBeenCalledTimes(1);
 
     const [text, attachments, uploadPayload] = onSend.mock.calls[0] as [
       string,
@@ -488,74 +460,27 @@ describe('InputBar', () => {
         descriptors: Array<{
           origin: string;
           mode: string;
-          reference?: { kind: string; path: string; uri: string };
-          preparation?: {
-            outcome: string;
-          };
+          reference?: unknown;
+          preparation?: { outcome: string };
         }>;
       }?,
     ];
     expect(text).toBe('hello');
-    expect(attachments).toBeUndefined();
+    expect(attachments).toHaveLength(1);
+    expect(attachments?.[0]).toMatchObject({ name: 'shot.png', content: 'mock-shot.png' });
     expect(uploadPayload?.descriptors).toHaveLength(1);
     expect(uploadPayload?.descriptors[0]).toMatchObject({
       origin: 'upload',
-      mode: 'file_reference',
-      reference: {
-        kind: 'local_path',
-        path: '/workspace/.temp/nerve-uploads/2026/03/21/1-shot.png',
-        uri: 'file:///workspace/.temp/nerve-uploads/2026/03/21/1-shot.png',
-      },
-      preparation: {
-        outcome: 'file_reference_ready',
-      },
+      mode: 'inline',
+      preparation: { outcome: 'optimized_inline' },
     });
+    expect(uploadPayload?.descriptors[0].reference).toBeUndefined();
 
     const fetchUrls = vi.mocked(global.fetch).mock.calls.map(([input]) => String(input));
-    expect(fetchUrls.some((url) => url.includes('/api/upload-reference/resolve'))).toBe(true);
-    expect(fetchUrls.some((url) => url.includes('/api/upload-stage'))).toBe(false);
+    expect(fetchUrls.some((url) => url.includes('/api/upload-reference/resolve'))).toBe(false);
   });
 
-  it('keeps large browser-uploaded images on the staged file-reference path', async () => {
-    const onSend = vi.fn();
-
-    render(<InputBar onSend={onSend} isGenerating={false} />);
-
-    const textarea = screen.getByLabelText('Message input') as HTMLTextAreaElement;
-    fireEvent.input(textarea, { target: { value: 'handle safely' } });
-
-    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
-    await waitFor(() => {
-      expect(fileInput.accept).toBe('*/*');
-    });
-
-    const image = new File([new Uint8Array(2 * 1024 * 1024)], 'oversized-inline.png', { type: 'image/png' });
-
-    fireEvent.change(fileInput, {
-      target: { files: [image] },
-    });
-
-    await waitFor(() => {
-      expect(screen.getByText('oversized-inline.png')).toBeInTheDocument();
-      expect(screen.getByText('Upload')).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByLabelText('Send message'));
-
-    await waitFor(() => {
-      expect(onSend).toHaveBeenCalledTimes(1);
-    });
-    expect(onSend.mock.calls[0][1]).toBeUndefined();
-    expect(onSend.mock.calls[0][2].descriptors[0]).toMatchObject({
-      origin: 'upload',
-      mode: 'file_reference',
-      reference: {
-        path: '/workspace/.temp/nerve-uploads/2026/03/21/1-oversized-inline.png',
-      },
-    });
-  });
-
-  it('does not re-inline staged browser uploads during send preparation', async () => {
+  it('refuses a browser-uploaded image that cannot be shrunk to fit, keeping the draft and the file', async () => {
     const onSend = vi.fn();
     vi.mocked(compressImage).mockImplementation(async (file: File) => ({
       base64: 'x'.repeat(200_000),
@@ -577,12 +502,7 @@ describe('InputBar', () => {
     fireEvent.input(textarea, { target: { value: 'ship staged upload' } });
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
-    await waitFor(() => {
-      expect(fileInput.accept).toBe('*/*');
-    });
-
     const image = new File([new Uint8Array(80_000)], 'oversized-inline.png', { type: 'image/png' });
-
     fireEvent.change(fileInput, {
       target: { files: [image] },
     });
@@ -594,13 +514,16 @@ describe('InputBar', () => {
     fireEvent.click(screen.getByLabelText('Send message'));
 
     await waitFor(() => {
-      expect(onSend).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(/was blocked after adaptive inline shrinking/i)).toBeInTheDocument();
     });
-    expect(compressImage).not.toHaveBeenCalled();
-    expect(onSend.mock.calls[0][2].descriptors[0].mode).toBe('file_reference');
+    expect(onSend).not.toHaveBeenCalled();
+    expect(textarea.value).toBe('ship staged upload');
+    expect(screen.getByText('oversized-inline.png')).toBeInTheDocument();
   });
 
-  it('keeps browser uploads on the staged file-reference transport path', async () => {
+  it('delivers a browser-uploaded text file as content: its bytes ride the attachments argument', async () => {
+    // The 2026-12-01 defect: a .txt was imported to the cockpit host's workspace
+    // and sent as a file_reference, so the API's attachment pipeline never saw it.
     const onSend = vi.fn();
     render(<InputBar onSend={onSend} isGenerating={false} />);
 
@@ -612,7 +535,7 @@ describe('InputBar', () => {
       expect(fileInput.accept).toBe('*/*');
     });
 
-    const doc = new File([new Uint8Array(40_000)], 'notes.txt', { type: 'text/plain' });
+    const doc = new File(['hello world'], 'notes.txt', { type: 'text/plain' });
 
     fireEvent.change(fileInput, {
       target: { files: [doc] },
@@ -631,34 +554,37 @@ describe('InputBar', () => {
     const [text, attachments, uploadPayload] = onSend.mock.calls[0] as [
       string,
       Array<{ mimeType: string; content: string; name: string }>?,
-      {
-        descriptors: Array<{
-          origin: string;
-          mode: string;
-          inline?: { base64: string };
-          reference?: { kind: string; path: string; uri: string };
-        }>;
-      }?,
+      { descriptors: Array<{ origin: string; mode: string; reference?: unknown }> }?,
     ];
 
     expect(text).toBe('ship this file');
-    expect(attachments).toBeUndefined();
+    expect(attachments).toEqual([
+      expect.objectContaining({
+        name: 'notes.txt',
+        mimeType: 'text/plain',
+        content: btoa('hello world'),
+      }),
+    ]);
     expect(uploadPayload?.descriptors).toHaveLength(1);
-    expect(uploadPayload?.descriptors[0]).toMatchObject({
-      origin: 'upload',
-      mode: 'file_reference',
-      reference: {
-        kind: 'local_path',
-        path: '/workspace/.temp/nerve-uploads/2026/03/21/1-notes.txt',
-        uri: 'file:///workspace/.temp/nerve-uploads/2026/03/21/1-notes.txt',
-      },
-    });
+    expect(uploadPayload?.descriptors[0]).toMatchObject({ origin: 'upload', mode: 'inline' });
+    expect(uploadPayload?.descriptors[0].reference).toBeUndefined();
+    const fetchUrls = vi.mocked(global.fetch).mock.calls.map(([input]) => String(input));
+    expect(fetchUrls.some((url) => url.includes('/api/upload-reference/resolve'))).toBe(false);
   });
 
-  it('hides manual forwarding controls and forwards workspace path attachments by default', async () => {
-    const onSend = vi.fn();
+  it('offers every file type in the picker even when file-reference mode is off', async () => {
+    uploadConfigResponse.twoModeEnabled = false;
+    uploadConfigResponse.fileReferenceEnabled = false;
+    render(<InputBar onSend={vi.fn()} isGenerating={false} />);
+
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await screen.findByLabelText('Attach a document');
+    expect(fileInput.accept).toBe('*/*');
+  });
+
+  it('hides manual forwarding controls on a staged workspace path attachment', async () => {
     const ref = createRef<InputBarHandle>();
-    render(<InputBar ref={ref} onSend={onSend} isGenerating={false} />);
+    render(<InputBar ref={ref} onSend={vi.fn()} isGenerating={false} />);
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
     await waitFor(() => {
@@ -672,12 +598,6 @@ describe('InputBar', () => {
     });
 
     expect(screen.queryByLabelText(/Allow forwarding .* to subagents/i)).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByLabelText('Send message'));
-
-    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
-    expect(onSend.mock.calls[0][2].descriptors[0].policy.forwardToSubagents).toBe(true);
-    expect(onSend.mock.calls[0][2].manifest.allowSubagentForwarding).toBe(true);
   });
 
   it('forwards inline uploads by default without a forwarding toggle', async () => {
@@ -702,7 +622,7 @@ describe('InputBar', () => {
 
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
     expect(onSend.mock.calls[0][2].descriptors[0].origin).toBe('upload');
-    expect(onSend.mock.calls[0][2].descriptors[0].mode).toBe('file_reference');
+    expect(onSend.mock.calls[0][2].descriptors[0].mode).toBe('inline');
     expect(onSend.mock.calls[0][2].descriptors[0].policy.forwardToSubagents).toBe(true);
     expect(onSend.mock.calls[0][2].manifest.allowSubagentForwarding).toBe(true);
   });

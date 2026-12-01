@@ -9,6 +9,7 @@ import { useSettings } from '@/contexts/SettingsContext';
 import { MAX_ATTACHMENTS } from '@/lib/constants';
 import { compressImage } from './image-compress';
 import { formatWorkspacePathAddToChat, mergeAddToChatText } from './addToChat';
+import { assertAttachmentsDeliverable } from './operations/sendMessage';
 import type {
   FileUploadReference,
   ImageAttachment,
@@ -226,23 +227,6 @@ function resolveFileReference(file: File): FileUploadReference {
 function hasResolvableLocalPath(file: File): boolean {
   const fileWithPath = file as File & { path?: string; webkitRelativePath?: string };
   return Boolean(fileWithPath.path || fileWithPath.webkitRelativePath);
-}
-
-async function importBrowserUploadsToCanonicalReferences(files: File[]): Promise<CanonicalUploadReference[]> {
-  const formData = new FormData();
-  files.forEach((file) => formData.append('files', file, file.name));
-
-  const response = await fetch('/api/upload-reference/resolve', {
-    method: 'POST',
-    body: formData,
-  });
-
-  const payload = await response.json().catch(() => null) as UploadReferenceResolveResponse | null;
-  if (!response.ok || payload?.ok !== true || !Array.isArray(payload.items)) {
-    throw new Error(payload?.error || 'Failed to import browser uploads.');
-  }
-
-  return payload.items;
 }
 
 async function resolveWorkspacePathToCanonicalReference(
@@ -616,33 +600,20 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       accepted.push(file);
     }
 
+    // A browser upload is staged as the File itself, in INLINE mode: handleSend
+    // reads its bytes into the RPC `attachments` field, which is the only thing
+    // `api/attachments.py` ever sees. It used to be copied into the cockpit
+    // host's workspace and staged as a `file_reference`, which sends the agent
+    // a path and no content (the 2026-12-01 "I can't read that attachment").
     if (accepted.length > 0) {
-      try {
-        const staged = await importBrowserUploadsToCanonicalReferences(accepted);
-        const next = staged.map((artifact, index) => {
-          const sourceFile = accepted[index];
-          const mimeType = artifact.mimeType || sourceFile?.type || 'application/octet-stream';
-          const stagedFile = createServerPathBackedFile({
-            name: sourceFile?.name || artifact.originalName,
-            absolutePath: artifact.absolutePath,
-            sizeBytes: artifact.sizeBytes,
-            mimeType,
-          });
-
-          return {
-            id: crypto.randomUUID ? crypto.randomUUID() : `att-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-            file: stagedFile,
-            origin: 'upload' as const,
-            mode: 'file_reference' as const,
-            previewUrl: mimeType.startsWith('image/') && sourceFile ? URL.createObjectURL(sourceFile) : undefined,
-            relativePath: artifact.canonicalPath,
-          };
-        });
-
-        setStagedAttachments((prev) => [...prev, ...next]);
-      } catch (error) {
-        firstError ||= error instanceof Error ? error.message : 'Failed to stage browser uploads.';
-      }
+      const next = accepted.map((file) => ({
+        id: crypto.randomUUID ? crypto.randomUUID() : `att-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        file,
+        origin: 'upload' as const,
+        mode: 'inline' as const,
+        previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined,
+      }));
+      setStagedAttachments((prev) => [...prev, ...next]);
     }
 
     if (firstError) {
@@ -1055,6 +1026,9 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
         }
         : undefined;
 
+      // Refuse before the optimistic clear below: nothing leaves, the draft stays.
+      assertAttachmentsDeliverable(inlineAttachments, uploadPayload);
+
       // Trigger pulse animation on successful send
       setSendPulse(true);
       setTimeout(() => setSendPulse(false), 400);
@@ -1221,7 +1195,6 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
   const pathPickerBreadcrumbs = pathPickerCurrentDir
     ? pathPickerCurrentDir.split('/').filter(Boolean)
     : [];
-  const fileAccept = uploadConfig.fileReferenceEnabled || uploadConfig.twoModeEnabled ? '*/*' : 'image/*';
 
   return (
     <>
@@ -1281,7 +1254,7 @@ export const InputBar = forwardRef<InputBarHandle, InputBarProps>(function Input
       <input
         ref={fileInputRef}
         type="file"
-        accept={fileAccept}
+        accept="*/*"
         multiple
         className="hidden"
         onChange={e => { if (e.target.files) { processFiles(e.target.files); e.target.value = ''; } }}
