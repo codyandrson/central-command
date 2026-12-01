@@ -2552,19 +2552,40 @@ async def heartbeat_schedule_runs(schedule_id: str, limit: int = 50) -> dict:
 # Argument keys that name a Jira issue besides the action's own target — the
 # other end of a link, the issue a comment lands on.
 _JIRA_KEY_ARGS = ("issue_key", "to_key", "from_key")
+# Arguments that hold a LIST of `{issue_key, ...}` objects: the day plan's
+# ranked items and the evening review's outcomes. Their action targets the
+# stored plan, not an issue, so the keys live only here.
+_JIRA_KEY_LIST_ARGS = ("items", "outcomes")
 _JIRA_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]+-\d+$")
 
 
 def _jira_keys_in(actions: list[dict]) -> list[str]:
+    """Every Jira issue a proposal's actions name, each once, in the order
+    named. The cockpit's `jiraKeysOf` reads the same places; keep them equal."""
     keys: dict[str, None] = {}
+
+    def add(value) -> None:
+        if isinstance(value, str):
+            keys[value.strip()] = None
+
     for a in actions:
         ref = a.get("target_ref")
         if isinstance(ref, dict) and ref.get("system") == "jira":
-            keys[str(ref.get("id") or "")] = None
+            add(str(ref.get("id") or ""))
         args = a.get("arguments") or {}
+        if not isinstance(args, dict):
+            continue
         for k in _JIRA_KEY_ARGS:
-            if isinstance(args.get(k), str):
-                keys[args[k]] = None
+            add(args.get(k))
+        for k in _JIRA_KEY_LIST_ARGS:
+            entries = args.get(k)
+            for entry in entries if isinstance(entries, list) else ():
+                if isinstance(entry, dict):
+                    add(entry.get("issue_key"))
+        # A calendar work block names its issue under `plan`.
+        plan = args.get("plan")
+        if isinstance(plan, dict):
+            add(plan.get("issue_key"))
     return [k for k in keys if _JIRA_KEY_RE.match(k)]
 
 
@@ -2581,9 +2602,18 @@ async def _jira_issues_for(actions: list[dict]) -> dict[str, dict]:
 
     from central_command.integrations import jira
 
+    # An evening review may name dozens of issues: read a few at a time. The
+    # wait for a turn counts against the same 15 s, so a slow tracker costs the
+    # detail one timeout, not one per batch.
+    turn = asyncio.Semaphore(8)
+
+    async def read(key: str) -> dict:
+        async with turn:
+            return await jira.get_issue(key)
+
     async def one(key: str) -> dict:
         try:
-            issue = (await asyncio.wait_for(jira.get_issue(key), 15))["issue"]
+            issue = (await asyncio.wait_for(read(key), 15))["issue"]
         except Exception as e:  # noqa: BLE001 — every failure is display-only
             return {"error": str(e) or type(e).__name__}
         return {

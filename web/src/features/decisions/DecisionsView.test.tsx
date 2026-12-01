@@ -597,6 +597,74 @@ describe('DecisionsView Jira issue cards', () => {
     expect(screen.getByText(/the body/)).toBeInTheDocument();
   });
 
+  it('shows a day plan as a ranked list of issues by summary, each with its reason', async () => {
+    state.detail = {
+      id: 'p1', agent_id: 'ea', intent: 'Sweep', status: 'AWAITING_HUMAN',
+      created_at: hoursAgo(1), evidence: [],
+      actions: [
+        {
+          capability: 'plan.record_day@v1',
+          target_ref: { system: 'central_command', id: 'day_plan:2026-08-03' },
+          arguments: {
+            date: '2026-08-03',
+            items: [
+              { issue_key: 'TASKS-83', reason: 'must start; no block fits today' },
+              { issue_key: 'TASKS-132', reason: 'fits the 16:00 slot' },
+            ],
+          },
+        },
+        {
+          capability: 'calendar.create_event@v1',
+          target_ref: { system: 'calendar', id: 'primary' },
+          arguments: { title: 'block', plan: { kind: 'work_block', issue_key: 'TASKS-132', date: '2026-08-03' } },
+        },
+      ],
+      jira_issues: {
+        'TASKS-83': { summary: 'Fix the coolant leak', status: 'To Do' },
+        'TASKS-132': { summary: 'Replace the headlight', status: 'To Do' },
+      },
+    };
+    await openProposal();
+    await waitFor(() => expect(screen.getAllByTestId('plan-entry')).toHaveLength(2));
+    const [first, second] = screen.getAllByTestId('plan-entry');
+    expect(first).toHaveTextContent('1.');
+    expect(first).toHaveTextContent('TASKS-83');
+    expect(first).toHaveTextContent('Fix the coolant leak');
+    expect(first).toHaveTextContent('must start; no block fits today');
+    expect(second).toHaveTextContent('Replace the headlight');
+    // Two in the plan, one on the work block: the block names its issue too.
+    expect(screen.getAllByTestId('jira-issue-card')).toHaveLength(3);
+    // The plan is a list now, not an argument dump.
+    expect(screen.queryByText(/"items"/)).not.toBeInTheDocument();
+  });
+
+  it('shows an evening review by issue with the reported outcome, and raw JSON for a malformed list', async () => {
+    state.detail = {
+      id: 'p1', agent_id: 'ea', intent: 'Sweep', status: 'AWAITING_HUMAN',
+      created_at: hoursAgo(1), evidence: [],
+      actions: [
+        {
+          capability: 'plan.record_review@v1',
+          target_ref: { system: 'central_command', id: 'day_plan:2026-08-03' },
+          arguments: {
+            date: '2026-08-03',
+            outcomes: [{ issue_key: 'TASKS-83', done: false, actual_hours: 1.5, note: 'parts on order' }],
+          },
+        },
+        { capability: 'plan.record_day@v1', arguments: { date: '2026-08-03', items: 'oops' } },
+      ],
+      jira_issues: { 'TASKS-83': { summary: 'Fix the coolant leak', status: 'In Progress' } },
+    };
+    await openProposal();
+    await waitFor(() => expect(screen.getAllByTestId('plan-entry')).toHaveLength(1));
+    const entry = screen.getByTestId('plan-entry');
+    expect(entry).toHaveTextContent('Fix the coolant leak');
+    expect(entry).toHaveTextContent('not done');
+    expect(entry).toHaveTextContent('1.5h actual');
+    expect(entry).toHaveTextContent('parts on order');
+    expect(screen.getByText(/"items": "oops"/)).toBeInTheDocument();
+  });
+
   it('flags an issue Jira updated after the proposal was drafted', async () => {
     state.detail = {
       id: 'p1', agent_id: 'jira-expert', intent: 'Sweep', status: 'AWAITING_HUMAN',

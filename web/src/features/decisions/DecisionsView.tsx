@@ -1052,6 +1052,80 @@ function McpRegisterBlock({ args }: { args: Record<string, unknown> }) {
   );
 }
 
+function isPlanList(cap: string): boolean {
+  return cap === 'plan.record_day' || cap === 'plan.record_review';
+}
+const PLAN_ITEM_KEYS = ['issue_key', 'reason'];
+const PLAN_OUTCOME_KEYS = ['issue_key', 'done', 'actual_hours', 'note'];
+
+/** plan.record_day / plan.record_review: the ranked list (or the outcomes) as
+ *  the operator reads it — each issue by its live card (key, summary, status,
+ *  due date, link) with the agent's reason or the reported outcome under it.
+ *  The agent sends keys only (the Executor re-reads the numbers), so without
+ *  the card a plan is a list of bare ids. Falls back to raw JSON when the
+ *  list is missing or malformed. */
+function PlanBlock({ args, listKey, issues, proposedAt }: {
+  args: Record<string, unknown>;
+  listKey: 'items' | 'outcomes';
+  issues?: Record<string, JiraIssueSnapshot>;
+  proposedAt?: string | null;
+}) {
+  const { date, [listKey]: list, ...rest } = args;
+  if (!Array.isArray(list) || list.length === 0
+    || !list.every((e) => isRecord(e) && typeof e.issue_key === 'string')) {
+    return <JsonBlock value={args} />;
+  }
+  const entries = list as Record<string, unknown>[];
+  return (
+    <div data-testid="plan-block">
+      {typeof date === 'string' && (
+        <p className="mb-1.5 text-[0.7rem] text-foreground/80">
+          <span className="font-semibold text-muted-foreground">
+            {listKey === 'items' ? 'plan for: ' : 'review of: '}
+          </span>
+          {date}
+        </p>
+      )}
+      <ol className="space-y-2">
+        {entries.map((e, n) => {
+          const key = String(e.issue_key).trim();
+          const { reason, done, actual_hours, note } = e;
+          const known = listKey === 'items' ? PLAN_ITEM_KEYS : PLAN_OUTCOME_KEYS;
+          const unexpected = Object.keys(e).some((k) => !known.includes(k));
+          return (
+            <li key={`${key}-${n}`} className="flex gap-2" data-testid="plan-entry">
+              {listKey === 'items' && (
+                <span className="mt-1.5 w-5 shrink-0 text-right font-mono text-[0.7rem] text-muted-foreground">{n + 1}.</span>
+              )}
+              <div className="min-w-0 flex-1">
+                <IssueCard issueKey={key} issue={issues?.[key]} proposedAt={proposedAt} />
+                {listKey === 'outcomes' && (
+                  <p className="px-1 text-[0.733rem] leading-relaxed text-foreground/85">
+                    <span className="cockpit-badge mr-1.5">{done === true ? 'done' : done === false ? 'not done' : 'done: ?'}</span>
+                    {typeof actual_hours === 'number' && <span className="mr-1.5 text-muted-foreground">{actual_hours}h actual</span>}
+                    {typeof note === 'string' && note}
+                  </p>
+                )}
+                {listKey === 'items' && typeof reason === 'string' && reason && (
+                  <p className="px-1 text-[0.733rem] leading-relaxed text-foreground/85">{reason}</p>
+                )}
+                {/* Anything the list shape does not name is shown as sent, never dropped. */}
+                {unexpected && <JsonBlock value={e} />}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+      {Object.keys(rest).length > 0 && (
+        <details className="mt-1.5 text-[0.7rem] text-muted-foreground">
+          <summary className="cursor-pointer">other arguments</summary>
+          <JsonBlock value={rest} />
+        </details>
+      )}
+    </div>
+  );
+}
+
 /** What to call a work item in the reviewer's source pane. `kind` is what the
  *  ledger routed on; anything unset is email, the column's default. */
 function sourceLabel(items: WorkItem[]): string {
@@ -1085,16 +1159,30 @@ function EmailCard({ item }: { item: WorkItem }) {
 }
 
 /** Jira issue keys an action names: its target plus the argument-side
- *  counterparts (the other end of a link) — the same list the server reads. */
+ *  counterparts (the other end of a link, a plan's ranked items, a review's
+ *  outcomes, a work block's issue) — the same places the server reads
+ *  (`_jira_keys_in`); keep the two equal. */
 const JIRA_KEY_ARGS = ['issue_key', 'from_key', 'to_key'];
+const JIRA_KEY_LIST_ARGS = ['items', 'outcomes'];
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
 function jiraKeysOf(a: ProposalAction): string[] {
   const keys: string[] = [];
+  const add = (v: unknown) => {
+    if (typeof v !== 'string') return;
+    const k = v.trim();
+    if (k && !keys.includes(k)) keys.push(k);
+  };
   const ref = a.target_ref;
-  if (ref && typeof ref === 'object' && ref.system === 'jira' && ref.id) keys.push(ref.id);
-  for (const k of JIRA_KEY_ARGS) {
-    const v = a.arguments?.[k];
-    if (typeof v === 'string' && !keys.includes(v)) keys.push(v);
+  if (ref && typeof ref === 'object' && ref.system === 'jira') add(ref.id);
+  const args = a.arguments ?? {};
+  for (const k of JIRA_KEY_ARGS) add(args[k]);
+  for (const k of JIRA_KEY_LIST_ARGS) {
+    const entries = args[k];
+    if (Array.isArray(entries)) for (const e of entries) if (isRecord(e)) add(e.issue_key);
   }
+  if (isRecord(args.plan)) add(args.plan.issue_key);
   return keys;
 }
 
@@ -1505,7 +1593,8 @@ function ProposalPane({
                 </span>
               ))}
             </div>
-            {jiraKeysOf(a).map((k) => (
+            {/* A plan action draws its issues itself, each beside its reason. */}
+            {!isPlanList(cap) && jiraKeysOf(a).map((k) => (
               <IssueCard key={k} issueKey={k} issue={detail.jira_issues?.[k]} proposedAt={detail.created_at} />
             ))}
             {a.charter_diff ? <DiffBlock diff={a.charter_diff} />
@@ -1530,6 +1619,14 @@ function ProposalPane({
               : cap === 'mcp.server_register' ? <McpRegisterBlock args={a.arguments ?? {}} />
               : cap === 'loe.create' ? <LoeCreateBlock args={a.arguments ?? {}} />
               : cap === 'mail.create_rule' ? <MailCreateRuleBlock args={a.arguments ?? {}} />
+              : isPlanList(cap) ? (
+                <PlanBlock
+                  args={a.arguments ?? {}}
+                  listKey={cap === 'plan.record_day' ? 'items' : 'outcomes'}
+                  issues={detail.jira_issues}
+                  proposedAt={detail.created_at}
+                />
+              )
               : <JsonBlock value={a.arguments ?? {}} />}
           </div>
           );

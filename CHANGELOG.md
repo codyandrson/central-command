@@ -4,6 +4,26 @@ Public what-changed record for Central Command. One entry per release or
 notable landing, newest first. The development journal behind these entries
 (incidents, milestone write-ups) is a private instance document.
 
+## 2026-12-01 — v2.141.0: a day plan in the Decisions screen names each issue by its title
+
+- **Why.** A morning plan reached the operator as a list of bare issue keys beside the
+  agent's reasons, shown as the action's raw arguments. To know what was ranked, the operator
+  had to look each key up in the tracker. The screen already draws a live issue card (key,
+  summary, status, due date, link), but the server collected keys only from an action's Jira
+  target and its top-level `issue_key`, `from_key` and `to_key`. A plan action targets the
+  stored plan and holds its keys in a list, so no card was read. The agent cannot send the
+  title: a plan item carries the key and the reason only, by design.
+- **The keys.** `proposals.get` now also reads `items[].issue_key` (`plan.record_day`),
+  `outcomes[].issue_key` (`plan.record_review`) and `plan.issue_key` (a calendar work block),
+  and the cockpit reads the same places. The live reads run eight at a time inside the one
+  15-second limit, since a review may name up to fifty issues.
+- **The list.** `plan.record_day` is shown as a numbered list in rank order: each issue's
+  card with the agent's reason under it. `plan.record_review` is shown per issue with done or
+  not done, the actual hours and the note. A list that is missing or malformed, or an entry
+  with a key the shape does not name, is still shown as raw JSON. A work block's action shows
+  its issue's card above the event arguments.
+- **Not changed.** What the agent sends, what the Executor stores, and the argument check.
+
 ## 2026-11-29 — v2.140.0: on Google's MCP provider the mail feed lists at most every ten minutes
 
 - **Why.** v2.139.1 named the wrong cause. Its own request count showed no thread reads at

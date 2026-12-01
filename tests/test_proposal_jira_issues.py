@@ -39,6 +39,50 @@ def test_keys_are_deduped_and_include_argument_counterparts():
     assert routes._jira_keys_in(ACTIONS) == ["TASKS-48", "TASKS-50"]
 
 
+def test_keys_include_the_day_plan_the_review_and_a_work_block():
+    """A plan action targets the stored plan, not an issue: its keys are nested
+    (`items[]`, `outcomes[]`, a work block's `plan`). Unread, the operator
+    reviews a ranked list of bare keys."""
+    actions = [
+        {
+            "capability": "plan.record_day@v1",
+            "target_ref": {"system": "central_command", "id": "day_plan:2026-08-03"},
+            "arguments": {
+                "date": "2026-08-03",
+                "items": [
+                    {"issue_key": "TASKS-83", "reason": "first"},
+                    {"issue_key": " TASKS-132 ", "reason": "second"},
+                    "not an object",
+                    {"reason": "no key"},
+                ],
+            },
+        },
+        {
+            "capability": "calendar.create_event@v1",
+            "target_ref": {"system": "calendar", "id": "primary"},
+            "arguments": {
+                "title": "block",
+                "plan": {"kind": "work_block", "issue_key": "TASKS-132", "date": "2026-08-03"},
+            },
+        },
+        {
+            "capability": "calendar.create_event@v1",
+            "target_ref": {"system": "calendar", "id": "primary"},
+            "arguments": {"title": "hold", "plan": {"kind": "placeholder"}},
+        },
+        {
+            "capability": "plan.record_review@v1",
+            "target_ref": {"system": "central_command", "id": "day_plan:2026-08-03"},
+            "arguments": {
+                "date": "2026-08-03",
+                "outcomes": [{"issue_key": "TASKS-7", "done": True}, {"issue_key": "not a key"}],
+            },
+        },
+        {"capability": "x@v1", "arguments": {"items": "not a list", "plan": "nor an object"}},
+    ]
+    assert routes._jira_keys_in(actions) == ["TASKS-83", "TASKS-132", "TASKS-7"]
+
+
 async def test_get_proposal_attaches_live_jira_snapshot(monkeypatch):
     row = {
         "id": "prop_1",
