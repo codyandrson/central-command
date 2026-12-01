@@ -581,6 +581,11 @@ def _calendar(mp, exc):
 
 
 def _mail(mp, exc):
+    # A CONFIGURED façade (the suite holds it at nothing): with no mail provider
+    # at all the read answers "none configured" and never parks.
+    mp.setattr(settings, "email_facade_url", "http://n8n.example.com:5678/webhook/cc-email-facade")
+    mp.setattr(settings, "email_facade_token", "token")
+
     async def _boom(*a, **k):
         raise exc
 

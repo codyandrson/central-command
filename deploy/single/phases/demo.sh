@@ -39,6 +39,77 @@ demo_awaiting() {
   [[ "$c" =~ ^[1-9] ]]
 }
 
+# The verdict on a demo step's RESPONSE BODY: prints `ok <message>` or
+# `fail <message>`. curl -f only says the API answered 200, and both routes
+# answer 200 when the run they started failed: POST /api/emails returns the
+# hand-fed run's result (`"ok":false` with the error), and POST
+# /api/dispatch/step returns `"dispatched":false` when it claimed nothing.
+# Both printed PASS on exactly those bodies (2026-12-01 Windows run) and only
+# the postcondition re-check marked them failed, with no reason.
+demo_judge() { # demo_judge <feed|dispatch> <body>
+  printf '%s' "$2" | $PY -c '
+import json, sys
+# UTF-8 both ways whatever the console code page: the body carries the
+# words of the app (façade), and a Windows Python would otherwise decode and
+# print them in cp1252.
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+kind = sys.argv[1]
+try:
+    d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
+except Exception:
+    print("fail the API answered something that is not JSON"); sys.exit(0)
+if not isinstance(d, dict):
+    print("fail the API answered something that is not a JSON object"); sys.exit(0)
+
+def run(r):
+    """One dispatch result (routes.feed_email, dispatcher.process_claimed)."""
+    if r.get("ok") is True:
+        if r.get("deferred"):
+            return "ok", "triage ran and parked its proposal"
+        if r.get("dismiss_pending"):
+            return "ok", "triage ran and judged no action needed (no proposal to decide)"
+        if r.get("frozen"):
+            return "ok", "the item waits behind related work in flight"
+        return "ok", "the item was handled"
+    err = r.get("error") or "no error recorded"
+    if r.get("transient"):
+        return "fail", ("the triage run failed on a dependency that did not answer (" + err
+                        + ") - the item is back in the queue and is retried on its backoff")
+    return "fail", "the triage run failed (" + err + ")"
+
+if kind == "feed":
+    if d.get("duplicate"):
+        verdict = ("ok", "fixture email already enrolled (a repeat Message-ID is a no-op by design)")
+    elif "ok" in d:
+        verdict = run(d)
+        verdict = (verdict[0], "fixture email enrolled; " + verdict[1])
+    else:
+        verdict = ("fail", "POST /api/emails answered without a result")
+else:
+    if d.get("dispatched") is True:
+        verdict = run(d.get("result") or {})
+        verdict = (verdict[0], "dispatcher claimed the item; " + verdict[1])
+    elif d.get("awaiting_human"):
+        verdict = ("ok", "nothing left to claim - the fed email already ran and its proposal waits for you")
+    else:
+        ledger = ", ".join("%s: %s" % kv for kv in sorted((d.get("ledger") or {}).items())) or "empty"
+        verdict = ("fail", "the dispatcher claimed nothing (" + str(d.get("reason") or "no reason given")
+                   + "; ledger " + ledger + ") - an item released on a backoff is not due yet")
+print(verdict[0] + " " + verdict[1])
+' "$1"
+}
+
+# PASS or FAIL <check-name> on a response body, by demo_judge. 0 = PASS.
+demo_report() { # demo_report <check-name> <feed|dispatch> <body>
+  # A Windows Python ends its line with \r, which $(...) keeps.
+  local v; v="$(demo_judge "$2" "$3")"; v="${v%$'\r'}"
+  case "$v" in
+    ok\ *) pass "$1" "${v#ok }"; return 0 ;;
+    fail\ *) fail "$1" "${v#fail } — read $STATE_DIR/uvicorn.log"; return 1 ;;
+    *) fail "$1" "could not judge the API's answer (no verdict from $PY) — read $STATE_DIR/uvicorn.log"; return 1 ;;
+  esac
+}
+
 phase_demo() {
   load_env || return 1
   # Under the first row's name: nothing of the demo can run without the API,
@@ -59,10 +130,19 @@ phase_demo() {
     [[ -f "$eml" ]] || { fail "demo-feed" "$eml missing"; return 1; }
     # pipefail INSIDE the body (D5): a `bash -c` child does not inherit this
     # script's, so a python that failed to read the fixture handed curl an empty
-    # body and the step's status was curl's alone.
-    step "demo-feed" "fixture email enrolled (a repeat Message-ID is a no-op by design)" \
-      bash -c "set -o pipefail; $PY -c'import json,sys,pathlib;print(json.dumps({\"text\":pathlib.Path(sys.argv[1]).read_text()}))' '$eml' \
-        | curl -fsS -X POST -H 'content-type: application/json' -d @- '$(api_url)/api/emails'" || return 1
+    # body and the step's status was curl's alone. The route runs the triage
+    # there and then and answers 200 whatever the run did, so the BODY is the
+    # verdict (demo_judge), never curl's exit status alone.
+    local feed_cmd="set -o pipefail; $PY -c'import json,sys,pathlib;print(json.dumps({\"text\":pathlib.Path(sys.argv[1]).read_text()}))' '$eml' \
+        | curl -fsS -X POST -H 'content-type: application/json' -d @- '$(api_url)/api/emails'"
+    note "--> bash -c $feed_cmd"
+    local fbody frc=0; fbody="$(bash -c "$feed_cmd")" || frc=$?
+    note "$fbody"
+    if (( frc )); then
+      fail "demo-feed" "POST /api/emails failed (exit $frc) — see stderr for the command's own output"
+      return 1
+    fi
+    demo_report "demo-feed" feed "$fbody" || return 1
 
     # Fire the dispatcher only when nothing is already working the queue.
     local busy; busy="$(api_json "$(api_url)/api/dispatch" 'd.get("in_flight",0)')"
@@ -73,10 +153,13 @@ phase_demo() {
       # backend that outlives any curl ceiling (30 s here read as FAIL while the
       # run went on to park its proposal — 2026-09-17 Windows run). curl's 28
       # means "still running", not "failed": the proposal poll below is the wait.
+      # A 200 is not a claim: the body says whether anything was dispatched
+      # and how the run it started ended (demo_judge).
       note "--> curl -fsS -m 30 -X POST $(api_url)/api/dispatch/step"
-      local drc=0; curl -fsS -m 30 -X POST "$(api_url)/api/dispatch/step" >&2 || drc=$?
+      local drc=0 dbody; dbody="$(curl -fsS -m 30 -X POST "$(api_url)/api/dispatch/step")" || drc=$?
+      note "$dbody"
       case "$drc" in
-        0)  pass "demo-dispatch" "dispatcher claimed the item (a real inference against your endpoint ran)" ;;
+        0)  demo_report "demo-dispatch" dispatch "$dbody" || return 1 ;;
         28) pass "demo-dispatch" "dispatcher claimed the item — the inference is still running (outlived the 30 s call; polling for the proposal)" ;;
         *)  fail "demo-dispatch" "POST /api/dispatch/step failed (curl $drc) — read $STATE_DIR/uvicorn.log"; return 1 ;;
       esac

@@ -103,7 +103,7 @@ Then, once per tree:
 
 ## The steps
 
-`./setup.sh` walks these 77 rows, in 10 phases, in this
+`./setup.sh` walks these 78 rows, in 10 phases, in this
 order. A row marked *gate* stops the run (exit 3) until you have acted; a row
 marked *yours* is a thing only you can do, recorded once its effect is present.
 Everything else the run does itself. A step that a flag turns off counts as
@@ -188,40 +188,41 @@ the dry gate: it runs nine sections that change nothing (`./setup.sh check
 55. `app/app-link-litellm`: Derive the Systems page's link to the proxy UI.
 56. `app/app-link-neo4j`: Derive the Systems page's link to the Neo4j browser.
 57. `app/app-link-n8n`: Derive the Systems page's link to n8n, when `CC_ENABLE_N8N=1`.
-58. `app/app-link-crawler`: Derive the Systems page's link to the crawl service, when `CC_ENABLE_CRAWLER=1`.
-59. `app/app-link-sandbox`: Derive the Systems page's link to the sandbox runner, when `CC_ENABLE_SANDBOX=1`.
-60. `app/app-link-pgweb`: Derive the Systems page's link to the pgweb database UI, when `CC_ENABLE_PGWEB=1`; with it off the link stays empty.
-61. `app/cockpit`: Build the cockpit — both the SPA and the Node server every panel routes through — skipped while the build on disk was made from these same sources, configs and lockfile.
+58. `app/app-n8n-facades`: Point the app at this install's n8n mail and calendar façades when `CC_ENABLE_N8N=1`, and at none when it is 0 — an empty façade URL is how the app knows no mail or calendar provider is configured, so an agent's mail read is answered "none configured" instead of waiting on an n8n that was never installed.
+59. `app/app-link-crawler`: Derive the Systems page's link to the crawl service, when `CC_ENABLE_CRAWLER=1`.
+60. `app/app-link-sandbox`: Derive the Systems page's link to the sandbox runner, when `CC_ENABLE_SANDBOX=1`.
+61. `app/app-link-pgweb`: Derive the Systems page's link to the pgweb database UI, when `CC_ENABLE_PGWEB=1`; with it off the link stays empty.
+62. `app/cockpit`: Build the cockpit — both the SPA and the Node server every panel routes through — skipped while the build on disk was made from these same sources, configs and lockfile.
 
 ### `verify`
 
-62. `verify/verify-deployed`: Assert every deployment and configuration fact verify.sh knows, under the admin key.
-63. `verify/verify-live`: Assert the same deployment LIVE: a real completion and the embedding dimension.
-64. `verify/selfcheck`: Run the application's own self-check, with the settings and the credential the agents will use, before anything is booted.
+63. `verify/verify-deployed`: Assert every deployment and configuration fact verify.sh knows, under the admin key.
+64. `verify/verify-live`: Assert the same deployment LIVE: a real completion and the embedding dimension.
+65. `verify/selfcheck`: Run the application's own self-check, with the settings and the credential the agents will use, before anything is booted.
 
 ### `test`
 
-65. `test/test`: Run the offline suite — the gate, once per release.
+66. `test/test`: Run the offline suite — the gate, once per release.
 
 ### `boot`
 
-66. **`boot/operator-name` (yours): YOUR MOVE: tell the agents what to call you — setup asks on a terminal, the cockpit asks on first run otherwise.**
+67. **`boot/operator-name` (yours): YOUR MOVE: tell the agents what to call you — setup asks on a terminal, the cockpit asks on first run otherwise.**
     Where: the terminal running `./setup.sh`, which asks once; with no terminal, the cockpit's first-run prompt bar at http://127.0.0.1:3080/ (port 3080 unless `.env` sets `CC_COCKPIT_PORT`).
-67. `boot/boot-sandbox`: Start the sandbox runner on `CC_SANDBOX_RUNNER_URL`'s port with the same `CC_SANDBOX_RUNNER_TOKEN` the API sends, when `CC_ENABLE_SANDBOX=1` — BEFORE the API, so the API's start-up self-check finds it answering (its links row reads `CC_SANDBOX_DOCS_URL`, its sandbox row the runner); off, this row is done and nothing starts.
-68. `boot/boot-api`: Start the API — through its systemd --user unit where a user manager answers, detached otherwise — and wait for /health.
-69. `boot/boot-roster`: Assert first boot hired the founding roster.
-70. `boot/skills-imported`: Import each bundled skills/\*/ folder the library does not already hold — create-only: a skill already there is never overwritten, even when the release changed it. Each newly imported skill's front-matter default holders are granted (create-only, never undoing a revocation); grant more in the cockpit's Agents view. An update compares them with the library instead (DL-232): a doc nobody edited follows the release, an edited one is kept and flagged in the Skills page.
-71. `boot/boot-cockpit`: Start the cockpit server — through its unit where one can run — and wait for it to answer.
-72. `boot/boot-at-logon`: Register the logon entry that runs ./setup.sh — the resume command — after a reboot, retrying while the podman machine starts (Windows only).
+68. `boot/boot-sandbox`: Start the sandbox runner on `CC_SANDBOX_RUNNER_URL`'s port with the same `CC_SANDBOX_RUNNER_TOKEN` the API sends, when `CC_ENABLE_SANDBOX=1` — BEFORE the API, so the API's start-up self-check finds it answering (its links row reads `CC_SANDBOX_DOCS_URL`, its sandbox row the runner); off, this row is done and nothing starts.
+69. `boot/boot-api`: Start the API — through its systemd --user unit where a user manager answers, detached otherwise — and wait for /health.
+70. `boot/boot-roster`: Assert first boot hired the founding roster.
+71. `boot/skills-imported`: Import each bundled skills/\*/ folder the library does not already hold — create-only: a skill already there is never overwritten, even when the release changed it. Each newly imported skill's front-matter default holders are granted (create-only, never undoing a revocation); grant more in the cockpit's Agents view. An update compares them with the library instead (DL-232): a doc nobody edited follows the release, an edited one is kept and flagged in the Skills page.
+72. `boot/boot-cockpit`: Start the cockpit server — through its unit where one can run — and wait for it to answer.
+73. `boot/boot-at-logon`: Register the logon entry that runs ./setup.sh — the resume command — after a reboot, retrying while the podman machine starts (Windows only).
 
 ### `demo`
 
-73. `demo/demo-feed`: Enrol the fixture email (a repeat Message-ID is a no-op by design).
-74. `demo/demo-dispatch`: Let the dispatcher claim it and run a real triage against your endpoint.
-75. **`demo/demo-approve` (gate — the run stops here): YOUR MOVE: open the cockpit's Decisions Inbox, read the proposal and its evidence, and decide.**
+74. `demo/demo-feed`: Enrol the fixture email (a repeat Message-ID is a no-op by design).
+75. `demo/demo-dispatch`: Let the dispatcher claim it and run a real triage against your endpoint.
+76. **`demo/demo-approve` (gate — the run stops here): YOUR MOVE: open the cockpit's Decisions Inbox, read the proposal and its evidence, and decide.**
     Where: the cockpit, http://127.0.0.1:3080/ (port 3080 unless `.env` sets `CC_COCKPIT_PORT`).
-76. `demo/demo-decided`: Assert the decision reached the event log.
-77. `demo/demo-executed`: Assert the Executor performed the approved action and stamped provenance.
+77. `demo/demo-decided`: Assert the decision reached the event log.
+78. `demo/demo-executed`: Assert the Executor performed the approved action and stamped provenance.
 
 ## When it stops
 

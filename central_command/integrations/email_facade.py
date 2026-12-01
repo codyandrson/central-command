@@ -77,6 +77,27 @@ def configured() -> bool:
     return bool(settings.email_facade_url and settings.email_facade_token)
 
 
+def provider_configured() -> bool:
+    """True when ANY mail provider can answer: the native Exchange client, a
+    selected Google client (REST or MCP) with its three settings, or the n8n
+    façade (`configured()`). THE one answer to "does this deployment have a
+    mailbox at all" — the twin of `calendar_facade.provider_configured()`.
+
+    False is not an outage: nothing is there to come back, so a read answers
+    the agent with a NO ("no mail provider is configured") and never parks
+    (`runtime/tools.py`). Every function here already refuses before any socket
+    when it is False (the "not configured" errors above), so asking this after
+    a refusal costs nothing. The single-node install with n8n off leaves the
+    façade URL empty for exactly this reason (`deploy/single/phases/app.sh`,
+    `app-n8n-facades`): a loopback default nobody serves read as n8n DOWN."""
+    if _exchange() is not None:
+        return True
+    google = _google()
+    if google is not None:
+        return not google.missing_settings()
+    return configured()
+
+
 async def _call(payload: dict, timeout: float = 60.0) -> dict:
     google = _google()
     if google is not None:

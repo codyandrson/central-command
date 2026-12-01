@@ -32,7 +32,8 @@
 #     app-link-litellm                   run    p_link_litellm
 #     app-link-neo4j                     run    p_link_neo4j
 #     app-link-n8n                       run    p_link_n8n
-#     app-link-crawler                   run    p_link_crawler
+#     app-n8n-facades                    run    p_n8n_facades
+#     app-link-crawler                  run    p_link_crawler
 #     app-link-sandbox                   run    p_link_sandbox
 #     app-link-pgweb                     run    p_link_pgweb
 #     cockpit                            run    p_cockpit_build
@@ -310,6 +311,7 @@ phase_app() {
   if [[ "${CC_ENABLE_N8N:-0}" == 1 ]]; then
     set_kv_if_unset "$ENV_FILE" CC_N8N_UI_URL "http://127.0.0.1:${CC_N8N_PORT:-5678}" "app-link-n8n"
   fi
+  derive_n8n_facades
   if [[ "${CC_ENABLE_CRAWLER:-1}" == 1 ]]; then
     set_kv_if_unset "$ENV_FILE" CC_CRAWLER_DOCS_URL "http://127.0.0.1:${CC_CRAWLER_PORT}/docs" "app-link-crawler"
   fi
@@ -440,6 +442,73 @@ p_link_neo4j() {
 p_link_n8n() {
   p_off CC_ENABLE_N8N 0 1 && return 0
   p_kv_set CC_N8N_UI_URL
+}
+
+# ── app/app-n8n-facades: where the app reaches the n8n façades, or nowhere ──
+# The app cannot tell "n8n is not installed" from "n8n is down": both are a
+# refused connection to the façade URL. config.py defaults that URL to this
+# profile's loopback n8n and make-secrets.sh mints CC_EMAIL_FACADE_TOKEN on
+# every install, so an install with CC_ENABLE_N8N=0 looked CONFIGURED to the
+# app, and every mail read an agent made was an n8n OUTAGE that parked and
+# retried forever (2026-12-01 Windows demo). The app reads no deployment flag
+# (the k3s profile's .env says CC_ENABLE_N8N=0 while its façade is in daily
+# use), so this profile says it in the one key the app does read: with n8n
+# off, an EMPTY façade URL, which `email_facade.provider_configured()` and the
+# calendar's twin read as "no provider" — a NO to the agent, never an outage.
+# With n8n on, the URL of the n8n this profile runs. A URL that is neither
+# empty nor this profile's own loopback webhook is the operator's (an n8n of
+# their own somewhere else) and is never touched.
+n8n_own_facade_url() { # n8n_own_facade_url <email|calendar> [port]
+  printf 'http://127.0.0.1:%s/webhook/cc-%s-facade' "${2:-$(p_flag CC_N8N_PORT 5678)}" "$1"
+}
+
+# 0 when <key>= is a line of .env, empty or not (get_kv reads an absent key as
+# empty, and an ABSENT façade URL is config.py's loopback default).
+env_has_key() { # env_has_key <key>
+  local line
+  [[ -f "$ENV_FILE" ]] || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "${line%$'\r'}" == "$1="* ]] && return 0
+  done <"$ENV_FILE"
+  return 1
+}
+
+# The façade URL is this profile's own n8n (at the port in .env, or the
+# default 5678 .env.example ships), or absent and so defaulted to it.
+n8n_facade_is_own() { # n8n_facade_is_own <email|calendar>
+  local key="CC_${1^^}_FACADE_URL" cur
+  env_has_key "$key" || return 0
+  cur="$(get_kv "$ENV_FILE" "$key")"
+  [[ "$cur" == "$(n8n_own_facade_url "$1")" || "$cur" == "$(n8n_own_facade_url "$1" 5678)" ]]
+}
+
+derive_n8n_facades() {
+  local kind key
+  for kind in email calendar; do
+    key="CC_${kind^^}_FACADE_URL"
+    if [[ "${CC_ENABLE_N8N:-0}" == 1 ]]; then
+      set_kv_if_unset "$ENV_FILE" "$key" "$(n8n_own_facade_url "$kind")" "app-n8n-facades"
+    elif n8n_facade_is_own "$kind"; then
+      set_kv "$ENV_FILE" "$key" "" \
+        && pass "app-n8n-facades" "$key emptied — CC_ENABLE_N8N is not 1, so there is no n8n façade; the agents are told no ${kind} provider is configured instead of waiting on an outage"
+    elif [[ -z "$(get_kv "$ENV_FILE" "$key")" ]]; then
+      pass "app-n8n-facades" "$key is empty — no n8n on this install (CC_ENABLE_N8N is not 1)"
+    else
+      pass "app-n8n-facades" "$key points at an n8n this install does not run — the operator's, left alone"
+    fi
+  done
+}
+
+p_n8n_facades() {
+  local kind
+  for kind in email calendar; do
+    if p_off CC_ENABLE_N8N 0 1; then
+      n8n_facade_is_own "$kind" && return 1
+    else
+      p_kv_set "CC_${kind^^}_FACADE_URL" || return 1
+    fi
+  done
+  return 0
 }
 
 p_link_crawler() {

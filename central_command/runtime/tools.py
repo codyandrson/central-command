@@ -547,6 +547,20 @@ def _mail_tool(fn):
     return wrapper
 
 
+def _no_mailbox(what: str) -> str:
+    """A mail read's answer when this deployment has NO mail provider
+    (`email_facade.provider_configured()` is False). A NO, never a DOWN: nothing
+    is there to come back, so the read does not park and the agent is told
+    plainly not to wait for it (`.claude/rules/runtime-resilience.md`, "a
+    dependency that ANSWERED with a no")."""
+    return (
+        f"no mail provider is configured on this deployment, so {what}: neither the "
+        "n8n Gmail façade, Exchange nor a Google client is set up. This is not an "
+        "outage and retrying will not change it; work from the mail you were handed "
+        "and the queue's own records."
+    )
+
+
 def _mail_return(head: str, mail: str) -> ToolReturn:
     """A mail read's answer: `head` (what the queue knows: state, rationale,
     verdict, note — never a source) then the mail text, bounded by `_clip`, with
@@ -2689,6 +2703,8 @@ async def mail_search(ctx: RunContext, query: str, limit: int = 40) -> str | Too
     try:
         refs = await email_facade.list_refs(query)
     except email_facade.EmailFacadeError as e:
+        if not email_facade.provider_configured():
+            return _no_mailbox("there is no mailbox to search")
         _raise_if_down(e)  # the façade is DOWN (n8n): park, never degrade
         return (
             f"mail search failed ({e}). If the query matched too many "
@@ -2828,6 +2844,10 @@ async def mail_read(
         try:
             msg = await email_facade.get_message(ref)
         except email_facade.EmailFacadeError as e:
+            if not email_facade.provider_configured():
+                return _no_mailbox(
+                    f"{ref!r} is not in the queue, and there is no mailbox to read it from"
+                )
             _raise_if_down(e)
             return f"{ref!r} is not in the queue and the mailbox could not return it ({e})"
         if (attachment or "").strip():
@@ -2874,8 +2894,11 @@ async def mail_read(
                 + _unread_attachment_lines(msg)
             )
         except email_facade.EmailFacadeError as e:
-            _raise_if_down(e)
-            text = f"(not yet fetched by the queue, and the mailbox could not return it: {e})"
+            if not email_facade.provider_configured():
+                text = f"({_no_mailbox('not yet fetched by the queue, and there is no mailbox to fetch it from')})"
+            else:
+                _raise_if_down(e)
+                text = f"(not yet fetched by the queue, and the mailbox could not return it: {e})"
     return _mail_return(
         "\n".join(parts), _clip(text or "(no message text recorded)", _MAIL_BODY_CEILING)
     )
@@ -3273,6 +3296,11 @@ async def mail_list_folders(ctx: RunContext) -> str:
     """
     from central_command.integrations import email_facade
 
+    if not email_facade.provider_configured():
+        # Asked first: on Gmail the label list below is answered without a
+        # call, so with no provider at all it would describe a mailbox that
+        # does not exist.
+        return _no_mailbox("there are no folders to list")
     try:
         folders = await email_facade.list_folders()
     except email_facade.EmailFacadeError as e:

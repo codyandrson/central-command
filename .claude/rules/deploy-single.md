@@ -599,6 +599,17 @@ Moved from the root instructions; loads when a matching file is read. How a rule
   heartbeat `feed.poll` row → the façade is checked; else not applicable.
   Before this every default install FAILed `verify/selfcheck` and `boot` was
   unreachable.
+- **With n8n off the façade URLs are EMPTY, and that is how the app knows there
+  is no mail provider** (`app/app-n8n-facades`, 2026-12-01 Windows demo). The
+  app reads no deployment flag (see the bullet above), and a loopback URL nobody
+  serves plus the always-minted token read as a CONFIGURED n8n that is DOWN: the
+  demo's `mail_search` parked and retried for ever. So the `app` phase writes
+  `CC_EMAIL_FACADE_URL=` and `CC_CALENDAR_FACADE_URL=` (present and empty: an
+  ABSENT key is config.py's loopback default) while `CC_ENABLE_N8N` is not 1,
+  and this profile's own webhook back when it is; a URL that is neither is the
+  operator's own n8n and is never touched. `email_facade.provider_configured()`
+  then answers the agent "no mail provider is configured" — a NO, never a park.
+  Never "repair" the empty URL back to the default.
 - **A tag the mirror lacks is the operator's seam: USERACTION, exit 3 — a
   registry that is unreachable, a pin that does not exist, a build that
   fails: FAIL** (v2.58.2). D5's two sentences both hold because the resolver

@@ -48,8 +48,8 @@ Endpoints (the first three verified against the live Pi stack on 2026-07-31):
              is listening, as `api/systems.py` does)
 Each is derived from the SAME setting the real client uses, so a redeployment
 that moves a service moves its probe with it. A service that is NOT configured
-(no Jira URL, no forge instance, the test model for the model chain) has nothing to
-wait for and probes UP.
+(no Jira URL, no forge instance, no n8n façade URL, the test model for the model
+chain) has nothing to wait for and probes UP.
 
 The names are `contract/dependencies.DEPENDENCIES` (without `local`, which is
 never probed); `PROBES` is keyed by exactly those, pinned by a parity test.
@@ -124,14 +124,22 @@ async def _answers(url: str) -> bool:
 
 
 async def probe_n8n() -> bool:
-    """The n8n façade host (the email and calendar façades ride it)."""
+    """The n8n façade host (the email and calendar façades ride it). No façade
+    URL means no n8n to wait for (the single-node install with n8n off leaves it
+    empty): UP without a socket, like an unset Jira. The same setting the
+    façade's own `configured()` reads; this module may not import it."""
+    if not settings.email_facade_url:
+        return True
     return await _get_ok(_root(settings.email_facade_url) + "/healthz")
 
 
 async def probe_calendar() -> bool:
     """The calendar façade is a webhook on the same n8n host; its health IS the
     host's. (When the native Exchange client is configured the façade routes
-    there instead, and this still asks n8n — a stated limit, see the epic.)"""
+    there instead, and this still asks n8n — a stated limit, see the epic.) No
+    façade URL: nothing to wait for, UP without a socket."""
+    if not settings.calendar_facade_url:
+        return True
     return await _get_ok(_root(settings.calendar_facade_url) + "/healthz")
 
 

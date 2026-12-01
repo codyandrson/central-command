@@ -113,8 +113,15 @@ READ_ALLOWLIST: dict[str, set[str]] = {
     # read — it lists names and counts and changes nothing — and `mail_list_
     # folders` is the tool that answers "which folders exist", the AGENTS.md
     # "never guess X" rule. EmailFacadeError is the exception type the tools
-    # catch.
-    "email_facade": {"EmailFacadeError", "get_message", "list_refs", "list_folders"},
+    # catch. `provider_configured` is a settings predicate that opens no
+    # connection: with no mail provider the read tools answer a NO, never park.
+    "email_facade": {
+        "EmailFacadeError",
+        "get_message",
+        "list_refs",
+        "list_folders",
+        "provider_configured",
+    },
     # The native Exchange client. The runtime reaches EXACTLY one name on it:
     # `configured()`, a settings predicate that opens no connection — it is how
     # `packs._offered` withholds the pack members the configured mailbox cannot

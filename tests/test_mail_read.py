@@ -178,7 +178,15 @@ async def test_a_provider_refusal_reaches_the_agent_as_text_and_an_outage_still_
     a 503 (auth, rate limit, transport, anything unknown) is still an outage
     and still parks the read. Before 2026-11-04 both arrived as HTTP 500
     "Error in workflow", so every broad `from:` search was an 'n8n outage'."""
+    from central_command.config import settings
     from central_command.integrations import email_facade
+
+    # A CONFIGURED façade (the suite holds it at nothing): with no provider at
+    # all the search answers "none configured" whatever the stub raises.
+    monkeypatch.setattr(
+        settings, "email_facade_url", "http://n8n.example.com:5678/webhook/cc-email-facade"
+    )
+    monkeypatch.setattr(settings, "email_facade_token", "token")
 
     async def refused(query):
         raise email_facade.EmailFacadeError(

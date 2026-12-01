@@ -130,6 +130,7 @@ app	app-litellm-db-url	run	-	CC_LITELLM_DB_PORT,LITELLM_POSTGRES_PASSWORD	CC_LIT
 app	app-link-litellm	run	-	CC_LITELLM_PORT	CC_LLM_PROXY_UI_URL	p_link_litellm	Derive the Systems page's link to the proxy UI.
 app	app-link-neo4j	run	-	CC_NEO4J_HTTP_PORT,CC_NEO4J_BOLT_PORT	CC_NEO4J_BROWSER_URL	p_link_neo4j	Derive the Systems page's link to the Neo4j browser.
 app	app-link-n8n	run	-	CC_ENABLE_N8N,CC_N8N_PORT	CC_N8N_UI_URL	p_link_n8n	Derive the Systems page's link to n8n, when CC_ENABLE_N8N=1.
+app	app-n8n-facades	run	-	CC_ENABLE_N8N,CC_N8N_PORT	CC_EMAIL_FACADE_URL,CC_CALENDAR_FACADE_URL	p_n8n_facades	Point the app at this install's n8n mail and calendar façades when CC_ENABLE_N8N=1, and at none when it is 0 — an empty façade URL is how the app knows no mail or calendar provider is configured, so an agent's mail read is answered "none configured" instead of waiting on an n8n that was never installed.
 app	app-link-crawler	run	-	CC_ENABLE_CRAWLER,CC_CRAWLER_PORT	CC_CRAWLER_DOCS_URL	p_link_crawler	Derive the Systems page's link to the crawl service, when CC_ENABLE_CRAWLER=1.
 app	app-link-sandbox	run	-	CC_ENABLE_SANDBOX,CC_SANDBOX_RUNNER_URL	CC_SANDBOX_DOCS_URL	p_link_sandbox	Derive the Systems page's link to the sandbox runner, when CC_ENABLE_SANDBOX=1.
 app	app-link-pgweb	run	-	CC_ENABLE_PGWEB,CC_PGWEB_PORT	CC_DB_UI_URL	p_link_pgweb	Derive the Systems page's link to the pgweb database UI, when CC_ENABLE_PGWEB=1; with it off the link stays empty.
