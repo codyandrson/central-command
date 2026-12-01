@@ -22,7 +22,9 @@
 # an exact invariant); `extra_params:` are litellm_params the alias does not
 # work without, written at create and checked afterwards; `policy_params:` are
 # written into a created skeleton only and never checked; `judged_by_probe`
-# means a filled row is judged by setup's probe, not by the patterns.
+# means a filled row is judged by setup's probe, not by the patterns;
+# `any_provider` means the model's prefix is the operator's (openai/ is only
+# the skeleton's starting point) while every other value stays an invariant.
 #
 # Why the chat aliases carry a long timeout: on a site where one local model
 # server queues every request, a slow run should wait its turn, not fail. A
@@ -30,12 +32,15 @@
 # a request that is connected and queued.
 # ============================================================================
 registration_only:
-  # What every agent addresses.
+  # What every agent addresses. Any provider prefix LiteLLM serves over chat
+  # completions is valid once filled in (anthropic/<id> for an endpoint that
+  # speaks Anthropic's Messages API, for one): the proxy translates.
   cc-default:
     registration:
       model: openai/PLACEHOLDER
       api_base: PLACEHOLDER
       timeout: 6000
+    any_provider: true
 
   # Graph extraction (graphiti-core in the app process). A PLAIN openai/ alias:
   # the old openai/chat_completions/ bridge prefix 404s and the re-run refuses

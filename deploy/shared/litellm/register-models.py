@@ -56,6 +56,12 @@ the plain openai/ prefix and must no longer be the placeholder";
 `PLACEHOLDER` api_base is entirely the operator's: scheme, host, path); a value with
 no PLACEHOLDER (`mode: rerank`, a timeout) must match exactly. api_key is
 never checked — LiteLLM never echoes it — the probes catch a wrong key.
+An entry marked `any_provider: true` (`cc-default`) is not held to its
+skeleton's model prefix once filled in: the application calls the proxy in
+chat-completions format whatever the row names, so `anthropic/<id>` on an
+endpoint that speaks Anthropic's Messages API is as valid there as
+`openai/<id>`, and the probe through the alias is the judge. Such a row may
+also carry no api_base at all (a hosted provider's default endpoint).
 `graphiti-llm` additionally fails (drift, exit 3) if its filled-in model
 still carries a `chat_completions/` bridge prefix — that prefix forced
 LiteLLM's Responses->chat bridge, which the graph client does not use (the
@@ -490,6 +496,46 @@ def probe_judged(policy: dict) -> set[str]:
     }
 
 
+def any_provider(policy: dict) -> set[str]:
+    """Aliases whose PROVIDER is the operator's to choose (`any_provider: true`).
+
+    The skeleton's `openai/` prefix is only where most installs start. A
+    filled-in row is not held to it: Central Command always calls the proxy in
+    chat-completions format and LiteLLM translates to whatever the row names
+    (`anthropic/<id>` for an endpoint that speaks Anthropic's Messages API,
+    for one), so a different prefix is not drift. Every other declared value
+    (api_base, timeout, mode) is still an invariant, a PLACEHOLDER left in the
+    model is still `pending`, and setup's probe through the alias is what
+    proves the row answers."""
+    return {
+        alias
+        for alias, spec in (policy.get("registration_only") or {}).items()
+        if isinstance(spec, dict) and spec.get("any_provider")
+    }
+
+
+def invariants_for(policy: dict) -> dict[str, dict]:
+    """alias -> what an EXISTING row is judged against: the declaration's own
+    patterns, none at all for a probe-judged alias, and for an any-provider
+    one everything but the model's prefix and a bare-PLACEHOLDER api_base.
+    The second matters because a hosted provider has a default endpoint: an
+    `anthropic/<id>` row with a key and no api_base is complete, and reading
+    its absent api_base as drift paused setup for a row that answers."""
+    want = declared(policy)
+    judged = probe_judged(policy)
+    free = any_provider(policy)
+
+    def kept(alias: str, key: str, value) -> bool:
+        if alias not in free:
+            return True
+        return key != "model" and not (key == "api_base" and value == PLACEHOLDER)
+
+    return {
+        a: {} if a in judged else {k: v for k, v in p.items() if kept(a, k, v)}
+        for a, p in want.items()
+    }
+
+
 def _norm(v):
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else v
 
@@ -647,7 +693,7 @@ def main() -> int:
     # A probe-judged alias has none: its row is judged by setup's probe.
     want = declared(policy)
     judged = probe_judged(policy)
-    invariants = {a: ({} if a in judged else p) for a, p in want.items()}
+    invariants = invariants_for(policy)
     # The upstream, when .env declares it (design record D3). Resolved from the
     # ENVIRONMENT explicitly rather than inside declared(), so every caller that
     # asks for the declaration alone gets the skeletons.

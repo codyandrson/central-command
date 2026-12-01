@@ -2163,7 +2163,8 @@ still present are in [`web/VENDORED.md`](../web/VENDORED.md) (DL-224).
   `audio_transcription` (`speech_model_ids()` in `integrations/litellm.py`, read with the
   spine's key) and `PUT` saves a choice that must be in the list for its mode.
   On k3s the cockpit server answers both (`routes/cc-speech-models.ts`): it reads
-  the lists from the API and keeps the choice in `tts-config.json`
+  the lists from the API and keeps the choice in its own config file (written by
+  `web/server/lib/tts-config.ts`; a runtime file, not tracked)
   (`openai.deploymentModel`, `transcribe.deploymentModel`); on the single-node
   profile `api/speech.py` keeps it in `app_setting` (`speech_models`). With no
   choice saved the aliases are used; the voice setting is unchanged.
@@ -2203,7 +2204,7 @@ still present are in [`web/VENDORED.md`](../web/VENDORED.md) (DL-224).
 | `cc-mcp` | the MCP tool gates (`/api/cc/mcp/servers`, `/api/cc/mcp-overrides/:agentId`): the server list with default gates, active overrides and holders; the default-gate change; one agent's effective gates and override history; setting and revoking an override |
 | `cc-update`, `cc-update-proxy` | update status / stage / apply / hold |
 | `cc-context` | context-window settings, including the two note budgets |
-| `cc-speech-models` | the speech model pickers: reads the lists from `/api/speech/models`; the choice is kept by the cockpit server itself (`tts-config.json`) |
+| `cc-speech-models` | the speech model pickers: reads the lists from `/api/speech/models`; the choice is kept by the cockpit server itself (`web/server/lib/tts-config.ts`) |
 | `cc-file-browser-guard` | not a proxy: middleware inside the inherited file browser; its mutations (write, rename, move, trash, restore) answer 403 unless `FILE_BROWSER_WRITABLE=1` |
 
 ## 6. Deploy surfaces

@@ -1378,6 +1378,7 @@ def _make_probe_fake_call(
     seen_bodies=None,
     pdf_fail=False,
     thinking_template_seen=False,
+    reasoning_silent=False,
     ceiling_message="max_tokens must be <= 32768",
 ):
     """A battery-wide fake `litellm_client._call` covering every check
@@ -1445,6 +1446,10 @@ def _make_probe_fake_call(
                 200, {"choices": [{"message": {"content": "red"}, "finish_reason": "stop"}]}
             )
 
+        if "reasoning_effort" in body and reasoning_silent:
+            return _ProbeResp(
+                200, {"choices": [{"message": {"content": "yes"}, "finish_reason": "stop"}]}
+            )
         if "reasoning_effort" in body:
             return _ProbeResp(
                 200,
@@ -1520,6 +1525,25 @@ async def test_list_models_surfaces_capability_declarations_none_preserving(monk
     assert caps["supports_function_calling"] is None  # undeclared, never guessed
     assert caps["max_input_tokens"] == 81920
     assert model["custom_model_info"] == {"created_date": "2026-01-01"}
+
+
+async def test_probe_reads_accepted_but_silent_reasoning_as_inconclusive(monkeypatch):
+    """A model that decides for itself how much to think (Anthropic's adaptive
+    thinking) answers the probe's one-word question with no reasoning at all.
+    That is not "does not reason": the probe must not suggest
+    `supports_reasoning: false`, and must not undo a declared `true`."""
+    monkeypatch.setattr(settings, "llm_proxy_admin_key", "sk-test")
+    monkeypatch.setattr(settings, "llm_proxy_base_url", "http://proxy.test")
+    for declared in ({}, {"supports_reasoning": True, "thinking_mechanism": "anthropic"}):
+        monkeypatch.setattr(
+            litellm_client,
+            "_call",
+            _make_probe_fake_call(declared_info=declared, reasoning_silent=True),
+        )
+        out = await litellm_client.probe_model("probe-model")
+        assert out["observed"]["reasoning"]["ok"] is None
+        assert "inconclusive" in out["observed"]["reasoning"]["detail"]
+        assert "supports_reasoning" not in out["suggested_model_info"]
 
 
 async def test_probe_model_measures_each_capability_and_suggests_the_diff(monkeypatch):

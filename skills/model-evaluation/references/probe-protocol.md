@@ -88,12 +88,16 @@ anything else.
 
 ### "Reasoning accepted but no `reasoning_content`"
 
-Check 7 can come back `ok=False` with the request itself succeeding (200):
-the endpoint silently ignored `reasoning_effort` rather than rejecting it.
-`observed["reasoning"]["detail"]` says this explicitly: *"accepted, no
-reasoning_content in the reply — a template-driven model (qwen_template)
-needs its mechanism declared by hand"*. This is the signal to **hand-declare**
-two custom `model_info` fields the probe cannot infer on its own:
+Check 7 can come back `ok=None` (inconclusive) with the request itself
+succeeding (200): the reply carried no `reasoning_content`. Two different
+models look like this. A template-driven one silently ignored
+`reasoning_effort`. One that decides for itself how much to think (Anthropic's
+adaptive thinking) simply spent nothing on a one-word question. Neither is
+"does not reason", so the probe never suggests `supports_reasoning: false`
+from it. `observed["reasoning"]["detail"]` says *"accepted, no
+reasoning_content in the reply — inconclusive…"*. For a template-driven model
+this is the signal to **hand-declare** two custom `model_info` fields the
+probe cannot infer on its own:
 
 ```
 thinking_mechanism: qwen_template

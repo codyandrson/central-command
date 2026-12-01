@@ -1047,13 +1047,20 @@ async def probe_model(
     )
     msg = _message(out) if st == 200 else {}
     seen = bool(msg.get("reasoning_content") or msg.get("reasoning"))
+    # Accepted and silent is INCONCLUSIVE, never "no": a model that decides
+    # for itself how much to think (Anthropic's adaptive thinking) spends
+    # nothing on a one-word question, and a template-driven one ignores this
+    # control altogether. Reading silence as `supports_reasoning: false`
+    # suggested that declaration for a model that reasons (measured
+    # 2026-12-01: 0 reasoning tokens here, 190 on a harder prompt).
     observed["reasoning"] = {
-        "ok": st == 200 and seen,
+        "ok": (True if seen else None) if st == 200 else False,
         "detail": (
             "reasoning_content present"
             if seen
-            else "accepted, no reasoning_content in the reply — a template-"
-            "driven model (qwen_template) needs its mechanism declared by hand"
+            else "accepted, no reasoning_content in the reply — inconclusive: "
+            "the model may not reason on a question this small, or its "
+            "thinking is driven another way (declare thinking_mechanism by hand)"
         )
         if st == 200
         else f"{st}: {_err(out)}",

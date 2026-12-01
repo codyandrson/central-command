@@ -4,6 +4,58 @@ Public what-changed record for Central Command. One entry per release or
 notable landing, newest first. The development journal behind these entries
 (incidents, milestone write-ups) is a private instance document.
 
+## 2026-12-01 — v2.141.2: setup accepts a `cc-default` model on an Anthropic-style endpoint
+
+- **Why.** `register-models.py` held a filled-in `cc-default` row to its skeleton's `openai/`
+  prefix. A row the operator filled in as `anthropic/<id>` (an endpoint that speaks Anthropic's
+  Messages API) read as drift, the script exited 3, and both setup drivers paused for operator
+  action on every run.
+- **The fix.** `cc-default` is marked `any_provider` in both declarations
+  (`deploy/single/models.json`, `deploy/shared/litellm/model-preferences.yaml`): once filled in,
+  its model may name any provider LiteLLM serves over chat completions. The skeleton still
+  starts at `openai/`, a `PLACEHOLDER` left in the row still pauses setup, and the row's other
+  declared values (the k3s timeout) are still checked. Such a row may also carry no `api_base`
+  at all, which is how a hosted provider's default endpoint is written; an absent `api_base`
+  read as drift too, found by installing on Windows with `anthropic/<id>` and a key only. The
+  probe through the alias is what proves the row answers.
+- **No application change was needed.** Central Command calls the proxy in chat-completions
+  format whatever the row names, and LiteLLM translates. Measured on LiteLLM v1.110.2 against
+  the Anthropic API with one current and one older Claude model, through the real model seam:
+  tool calls work, every thinking level (`off`, `low`, `medium`, `xhigh`) is honoured on a row
+  that declares `thinking_mechanism: anthropic`, including on the request after a tool result,
+  and `max_tokens` is clamped to the model's own limit because `/model/info` reports
+  `max_output_tokens` for a model id LiteLLM's model map knows.
+- **Installed and operated on a Windows single-node testbed** with `cc-default` on
+  `anthropic/claude-haiku-5-5` and the graph and embedding aliases on an OpenAI-style server:
+  the llm phase and all 14 self-checks passed, cockpit chat ran two tools in one turn, a
+  proposal was approved, rejected (the drafter redrafted) and dismissed, the four thinking
+  levels were offered and `off` and `medium` behaved as set, and every request carried the
+  128000 cap. A cap declared above the model's limit fails the turn with the provider's
+  sentence naming the limit, in the cockpit and in `session.failed`.
+- **The capability probe no longer calls a reasoning model non-reasoning.**
+  `litellm.probe_model` asked a one-word question at low effort and read a reply with no
+  `reasoning_content` as `supports_reasoning: false`. A model that decides for itself how much
+  to think spends nothing on that question (measured: 0 reasoning tokens there, 190 on a harder
+  prompt), so an accepted request with no visible reasoning is now inconclusive and suggests
+  nothing. A reply that does show reasoning is still a yes; a refused request is still a no.
+- **What the operator still declares.** A row whose model id LiteLLM's map does not know (a
+  gateway's own name for a model) reports no `max_output_tokens`, and an Anthropic-style
+  endpoint rejects the deployment ceiling instead of clamping to its limit. The refusal names
+  the limit; declare `max_output_tokens` on the row. `thinking_mechanism: anthropic` is declared
+  on the row as before.
+- **Also fixed: a test that passed only where the cockpit had run.**
+  `tests/test_architecture_doc.py::test_every_documented_path_exists` failed in a fresh checkout:
+  `docs/ARCHITECTURE.md` named the cockpit's speech-choice file as a path, and that file is
+  written at run time and ignored by git. The two mentions now name the module that writes it
+  (`web/server/lib/tts-config.ts`).
+- **`.env.example` said the wrong thing about the wire.** Its comment still described the
+  proxy's Anthropic `/v1/messages` passthrough as the default path, which the application left
+  on 2026-08-19. It now says what the code does: chat completions to the proxy for every model.
+- **Not changed.** `graphiti-llm` keeps its plain `openai/` rule, `cc-embedding` has no
+  Anthropic-style form (that API has no embeddings), and a chat reranker needs logprobs, which
+  it does not return. The `.env` upstream shortcut still creates `openai/` rows only; an
+  Anthropic-style row is entered in the LiteLLM UI.
+
 ## 2026-12-01 — v2.141.1: a fresh install can build its model client again
 
 - **Why.** A virtualenv resolved from `pyproject.toml` on 2026-12-01 failed 40 tests with

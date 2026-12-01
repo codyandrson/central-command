@@ -410,6 +410,95 @@ def test_the_k3s_declaration_pins_graphiti_llm_thinking_off(rm):
     assert rm.declared(policy)["graphiti-llm"]["chat_template_kwargs"] == {"enable_thinking": False}
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ("--policy", str(SINGLE / "models.json")),
+        ("--policy", str(ROOT / "deploy" / "shared" / "litellm" / "model-preferences.yaml")),
+    ],
+)
+def test_cc_default_may_name_any_provider_and_graphiti_llm_may_not(rm, monkeypatch, capsys, argv):
+    """Central Command calls the proxy in chat-completions format whatever the
+    row names, so `anthropic/<id>` on cc-default (an endpoint that speaks
+    Anthropic's Messages API) is not drift in either profile. The skeleton
+    still starts at openai/, a PLACEHOLDER left in it is still pending, the
+    other invariants still hold, and graphiti-llm keeps its plain-prefix rule."""
+    policy = rm.load_declaration(Path(argv[1]))
+    assert rm.any_provider(policy) == {"cc-default"}
+    want = rm.declared(policy)
+    assert want["cc-default"]["model"] == "openai/PLACEHOLDER"
+    extra = {k: v for k, v in want["cc-default"].items() if k not in ("model", "api_base")}
+    gextra = {k: v for k, v in want["graphiti-llm"].items() if k not in ("model", "api_base")}
+
+    def catalog(default_model, graph_model="openai/qwen", **default_over):
+        rows = [
+            _live(
+                "cc-default",
+                **{
+                    "model": default_model,
+                    "api_base": "https://gw.example.com",
+                    **extra,
+                    **default_over,
+                },
+            ),
+            _live("graphiti-llm", model=graph_model, api_base="http://up:1/v1", **gextra),
+        ]
+        return rows + [
+            _live(a, **{**p, "model": "openai/x", "api_base": "http://up:1/v1"})
+            for a, p in want.items()
+            if a not in ("cc-default", "graphiti-llm", "cc-rerank")
+        ]
+
+    rc, out, proxy = _run(
+        rm, monkeypatch, capsys, live=catalog("anthropic/claude-example"), env={}, argv=argv
+    )
+    assert rc == 0, out
+    assert "DRIFT" not in out and "ok       cc-default" in out
+    assert all(body.get("model_name") == "cc-rerank" for _, body in proxy.calls), proxy.calls
+
+    # A hosted provider's default endpoint: no api_base on the row at all.
+    hosted = catalog("anthropic/claude-example")
+    del hosted[0]["litellm_params"]["api_base"]
+    rc, out, _ = _run(rm, monkeypatch, capsys, live=hosted, env={}, argv=argv)
+    assert rc == 0 and "DRIFT" not in out and "ok       cc-default" in out, out
+
+    # ...and only on the any-provider alias.
+    bare = catalog("openai/qwen")
+    del bare[1]["litellm_params"]["api_base"]
+    rc, out, _ = _run(rm, monkeypatch, capsys, live=bare, env={}, argv=argv)
+    assert rc == rm.EXIT_ACTION and "DRIFT    graphiti-llm" in out, out
+
+    # A skeleton nobody filled in still pauses the run.
+    rc, out, _ = _run(
+        rm, monkeypatch, capsys, live=catalog("openai/PLACEHOLDER"), env={}, argv=argv
+    )
+    assert rc == rm.EXIT_ACTION and "PENDING  cc-default" in out, out
+
+    # graphiti-llm is not an any-provider alias.
+    rc, out, _ = _run(
+        rm,
+        monkeypatch,
+        capsys,
+        live=catalog("anthropic/claude-example", graph_model="anthropic/claude-example"),
+        env={},
+        argv=argv,
+    )
+    assert rc == rm.EXIT_ACTION and "DRIFT    graphiti-llm" in out, out
+    assert "DRIFT    cc-default" not in out
+
+    # ...and cc-default's other declared values are still invariants.
+    if "timeout" in extra:
+        rc, out, _ = _run(
+            rm,
+            monkeypatch,
+            capsys,
+            live=catalog("anthropic/claude-example", timeout=5),
+            env={},
+            argv=argv,
+        )
+        assert rc == rm.EXIT_ACTION and "DRIFT    cc-default" in out, out
+
+
 def test_a_probe_judged_alias_is_created_as_its_skeleton_and_never_held_to_it(rm):
     """cc-rerank is right as a dedicated reranker OR as a chat model; the
     setup probe decides (design record 2026-10-04, D3 as rebuilt in v2.62.0).
