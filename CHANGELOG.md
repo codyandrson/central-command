@@ -4,6 +4,29 @@ Public what-changed record for Central Command. One entry per release or
 notable landing, newest first. The development journal behind these entries
 (incidents, milestone write-ups) is a private instance document.
 
+## 2026-12-01 — v2.141.1: a fresh install can build its model client again
+
+- **Why.** A virtualenv resolved from `pyproject.toml` on 2026-12-01 failed 40 tests with
+  `TypeError: Invalid timeout: expected a number, None, a tuple or httpx2.Timeout, got
+  <class 'httpx.Timeout'>`. The OpenAI SDK runs on `httpx2`, and `openai_client()` handed it an
+  `httpx.Timeout` from the other library. `httpx2` up to 2.16 took the object without a word
+  and stored it whole in each field of the transport's default timeout; 2.17.0 refuses it, so
+  no agent run and no graph write could build a client. Found with `openai` 3.31.0 and 3.61.0
+  alike; the SDK version is not the cause.
+- **Who is affected.** A new install or a rebuilt virtualenv. An existing deployment keeps the
+  `httpx2` it has, because the updaters install without an upgrade flag. Its timeouts were
+  correct all along: the SDK sends the right one (connect 5 s, no read limit) with each
+  request, and the malformed default was never used.
+- **The fix.** `integrations/http.py openai_client()` builds the SDK's own `openai.Timeout`
+  from `llm_timeout()`. `llm_timeout()` still returns `httpx.Timeout`, which the entity
+  extractor's plain `httpx` client needs. No new dependency and no version cap.
+- **Tested** on the locked set (`httpx2` 2.12.0) and on a fresh resolve (`httpx2` 2.17.0,
+  `openai` 3.61.0). A new test reads the transport's default timeout back by field and fails
+  on the old code under either set.
+- **Not changed.** `requirements.lock`. It records `ruff` 0.16.4 where `pyproject.toml` now
+  requires 0.17.6 or newer; regenerating it is a separate, deliberate act. pydantic-ai warns
+  that `httpx.AsyncClient` support for OpenAI-compatible providers ends in its v3.
+
 ## 2026-12-01 — v2.141.0: a day plan in the Decisions screen names each issue by its title
 
 - **Why.** A morning plan reached the operator as a list of bare issue keys beside the

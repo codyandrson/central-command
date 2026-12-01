@@ -89,13 +89,15 @@ def openai_client(api_key: str, base_url: str):
     default of 2 re-sends the whole prompt as a NEW request while the old one
     keeps the slot), and the integration trust settings (CC_CA_BUNDLE /
     CC_CLIENT_CERT / CC_TLS_INSECURE) the other outbound clients already use."""
-    from openai import AsyncOpenAI, DefaultAsyncHttpxClient
+    from openai import AsyncOpenAI, DefaultAsyncHttpxClient, Timeout
 
     kwargs = client_kwargs()
     extra = {"http_client": DefaultAsyncHttpxClient(**kwargs)} if kwargs else {}
-    return AsyncOpenAI(
-        api_key=api_key, base_url=base_url, timeout=llm_timeout(), max_retries=0, **extra
-    )
+    # The SDK's own timeout type, never `httpx.Timeout`: the SDK runs on a
+    # different HTTP library, whose 2.17 refuses the other library's object
+    # (earlier releases stored it whole in each field of the transport default).
+    timeout = Timeout(**llm_timeout().as_dict())
+    return AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=timeout, max_retries=0, **extra)
 
 
 def client_kwargs() -> dict:

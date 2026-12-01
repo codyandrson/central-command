@@ -55,6 +55,22 @@ def test_the_app_openai_client_has_no_read_timeout_and_no_sdk_retries():
     assert client.api_key == "sk-test"
 
 
+def test_the_app_openai_client_is_built_with_the_sdks_own_timeout_type():
+    """The SDK runs on its own HTTP library, not the `httpx` the rest of the app
+    uses. Handed an `httpx.Timeout`, that library's releases before 2.17 stored
+    the whole object in each of the transport's four fields without a word, and
+    2.17 refuses it: no model client could be built on a fresh install. The
+    transport's default is read back by field because that is where the wrong
+    type showed."""
+    import openai
+
+    client = http_client.openai_client("sk-test", "http://localhost:4000/v1")
+    assert isinstance(client.timeout, openai.Timeout)
+    transport = client._client.timeout
+    assert transport.connect == http_client.LLM_CONNECT_TIMEOUT_SECONDS
+    assert (transport.read, transport.write, transport.pool) == (None, None, None)
+
+
 @needs_pg
 async def test_agents_run_on_the_app_client(monkeypatch):
     from central_command.runtime.models import resolve_model
