@@ -186,6 +186,13 @@ async def _main_async(text: str) -> int:
     """Run the helper's main() the way the updater does (list on stdin)."""
     import asyncio
 
+    # The helper is its own process in production, with repo's pool to itself.
+    # Here it shares the module with THIS loop's pool: left open, the helper's
+    # first `_get_pool` (another loop, another thread) terminated it across
+    # threads, and on Windows the test loop's proactor then hung in close()
+    # (pytest-timeout ends the whole session there; 2026-12-01 testbed, about
+    # one run in four). Closed here, on its own loop, there is nothing to cross.
+    await repo.close_pool()
     old = sys.stdin
     sys.stdin = io.StringIO(text)
     try:
