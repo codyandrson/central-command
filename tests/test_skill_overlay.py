@@ -313,7 +313,11 @@ def test_check_defaults_to_the_resolved_overlay_dir(tmp_path):
         env=env,
     )
     assert r.returncode == 1
-    assert str(state / "skill-overlay") in r.stdout
+    # The directory as the product spells it (`<state>/skill-overlay`), compared
+    # as a path: on Windows the join is a forward slash after a backslashed state
+    # dir, which is the same directory.
+    [shown] = [ln for ln in r.stdout.splitlines() if ln.startswith("overlay dir: ")]
+    assert Path(shown.removeprefix("overlay dir: ")) == state / "skill-overlay"
     assert any(
         l.startswith("RESOLVED") and "model_server_layout" in l for l in r.stdout.splitlines()
     )

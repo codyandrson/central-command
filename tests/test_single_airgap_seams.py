@@ -271,7 +271,7 @@ def test_the_one_shell_derivation_names_every_row_as_the_mirror_does(tmp_path):
         copy = tmp_path / name
         copy.write_bytes(body.encode())
         out = subprocess.run(
-            ["bash", "-c", script, "_", str(ROOT), str(copy)],
+            [BASH, "-c", script, "_", ROOT.as_posix(), copy.as_posix()],
             capture_output=True,
             text=True,
             timeout=60,

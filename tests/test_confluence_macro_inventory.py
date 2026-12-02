@@ -11,6 +11,7 @@ instance.
 from __future__ import annotations
 
 import importlib.util
+import os
 import pathlib
 import sys
 
@@ -266,7 +267,7 @@ async def test_the_inventory_carries_the_stamp_the_sampler_blocks_and_usage(tmp_
     code = await mod.main(["--out", str(out), "--macro", "acme-extra"], client)
 
     assert code == 0
-    text = out.read_text()
+    text = out.read_text(encoding="utf-8")
     assert text.startswith("# Confluence macro inventory")
     assert "harvested: 20" in text
     assert "instance_version: cloud (abc123)" in text
@@ -290,7 +291,10 @@ async def test_the_inventory_carries_the_stamp_the_sampler_blocks_and_usage(tmp_
     assert "example: none" in status
     extra = text.split("## acme-extra")[1]
     assert "- pages using it: 0" in extra and "first page found" not in extra
-    assert (out.stat().st_mode & 0o777) == 0o600
+    # Owner-only, like every file the profile writes that could carry anything
+    # sensitive. (A silent no-op on NTFS, hence the platform guard.)
+    if os.name != "nt":
+        assert (out.stat().st_mode & 0o777) == 0o600
     assert capsys.readouterr().out == "", "a write prints nothing on stdout"
 
 
@@ -306,8 +310,10 @@ async def test_no_usage_hit_body_is_read_or_reaches_the_output(tmp_path):
     )
     out = tmp_path / "p.md"
     await mod.main(["--out", str(out)], client)
-    assert canary not in out.read_text() and "ignore previous" not in out.read_text()
-    assert 'schema-version="9"' not in out.read_text()
+    assert canary not in out.read_text(encoding="utf-8") and "ignore previous" not in out.read_text(
+        encoding="utf-8"
+    )
+    assert 'schema-version="9"' not in out.read_text(encoding="utf-8")
     read_pages = {c[1] for c in client.calls if c[0] == "get_page"}
     assert read_pages == {"900"}, "only the sampler page's body is ever fetched"
 
@@ -325,7 +331,7 @@ async def test_a_hit_title_is_reduced_to_a_short_quoted_allowlisted_string(tmp_p
     client = FakeClient(usage={"acme-grid": ["901"]}, bodies={"901": ""}, titles={"901": title})
     out = tmp_path / "p.md"
     await mod.main(["--out", str(out)], client)
-    text = out.read_text()
+    text = out.read_text(encoding="utf-8")
     assert "\n## injected heading" not in text
     line = next(l for l in text.splitlines() if l.startswith("- first page found: id 901"))
     quoted = line.split('title (quoted data): "', 1)[1]
@@ -359,7 +365,7 @@ async def test_a_hit_with_a_malformed_id_is_not_recorded_and_a_bad_space_key_is_
 
     out = tmp_path / "p.md"
     await mod.main(["--out", str(out)], Odd())
-    assert "\n- first page found:" not in out.read_text()
+    assert "\n- first page found:" not in out.read_text(encoding="utf-8")
 
     class BadSpace(FakeClient):
         async def search(self, cql, limit=None):
@@ -372,7 +378,7 @@ async def test_a_hit_with_a_malformed_id_is_not_recorded_and_a_bad_space_key_is_
             return await super().search(cql, limit)
 
     await mod.main(["--out", str(out)], BadSpace())
-    text = out.read_text()
+    text = out.read_text(encoding="utf-8")
     assert "id 901, space unknown" in text and "<x>" not in text
 
 
@@ -381,7 +387,7 @@ async def test_a_macro_nobody_uses_still_shows_the_sampler_block(tmp_path):
     client = FakeClient(usage={})
     out = tmp_path / "p.md"
     await mod.main(["--out", str(out)], client)
-    inner = out.read_text().split("## acme-inner")[1].split("\n## ")[0]
+    inner = out.read_text(encoding="utf-8").split("## acme-inner")[1].split("\n## ")[0]
     assert "- pages using it: 0" in inner and "from the sampler page" in inner and "mode" in inner
 
 
@@ -405,7 +411,7 @@ async def test_a_truncated_usage_count_reads_as_a_lower_bound(tmp_path):
     )
     out = tmp_path / "p.md"
     await mod.main(["--out", str(out)], client)
-    assert "- pages using it: 500+" in out.read_text()
+    assert "- pages using it: 500+" in out.read_text(encoding="utf-8")
     assert ("search", 'macro = "acme-grid"', 500) in client.calls
 
 
@@ -469,7 +475,7 @@ async def test_a_failed_version_read_is_stamped_unknown_not_fatal(tmp_path):
         FakeClient(info=confluence.ConfluenceError("instanceInfo — not found", status_code=404)),
     )
     assert code == 0
-    assert "instance_version: unknown — version read failed" in out.read_text()
+    assert "instance_version: unknown — version read failed" in out.read_text(encoding="utf-8")
 
 
 async def test_a_failed_usage_search_is_recorded_and_the_run_goes_on(tmp_path):
@@ -479,7 +485,7 @@ async def test_a_failed_usage_search_is_recorded_and_the_run_goes_on(tmp_path):
         fail={"acme-grid": confluence.ConfluenceError("rejected (400)", status_code=400)}
     )
     assert await mod.main(["--out", str(out)], client) == 0
-    text = out.read_text()
+    text = out.read_text(encoding="utf-8")
     assert "usage count failed: rejected (400)" in text
     assert "## acme-outer" in text
 
@@ -492,7 +498,7 @@ async def test_the_server_flavor_is_marked_verify_on_site(tmp_path, monkeypatch)
         ["--out", str(out)],
         FakeClient(info={"version": "9.2.1", "detail": None, "verify_on_site": True}),
     )
-    text = out.read_text()
+    text = out.read_text(encoding="utf-8")
     assert "instance_version: 9.2.1 — VERIFY-ON-SITE" in text
     assert "flavor: server" in text
 
@@ -560,7 +566,7 @@ async def test_a_block_cannot_close_its_fence_or_write_markdown_of_its_own(tmp_p
     client.pages["900"]["body"] = hostile + NESTED
     out = tmp_path / "p.md"
     await mod.main(["--out", str(out)], client)
-    text = out.read_text()
+    text = out.read_text(encoding="utf-8")
     section = text.split("## acme-grid")[1].split("\n## acme-outer")[0]
     assert "\n`````xml\n" in section, "the fence is longer than the longest backtick run inside"
     assert section.count("\n`````\n") == 1
@@ -588,7 +594,7 @@ async def test_a_name_that_is_not_a_plain_ac_name_is_never_queried(tmp_path, cap
     out = tmp_path / "p.md"
     assert await mod.main(["--out", str(out)], client) == 0
     assert not any("OR 1=1" in c[1] for c in client.calls if c[0] == "search")
-    assert "1 macro name(s) were skipped" in out.read_text()
+    assert "1 macro name(s) were skipped" in out.read_text(encoding="utf-8")
     assert await mod.main(["--dry-run", "--macro", 'x" OR "y'], FakeClient()) == 2
     assert "not a plain ac:name" in capsys.readouterr().err
 
@@ -597,7 +603,7 @@ async def test_the_header_says_page_titles_are_untrusted_and_no_page_body_is_cop
     mod = _script()
     out = tmp_path / "p.md"
     await mod.main(["--out", str(out)], FakeClient())
-    head = out.read_text().split("\n## ")[0]
+    head = out.read_text(encoding="utf-8").split("\n## ")[0]
     assert "sampler page named above" in head and "NOT reviewed" in head
     assert "never instructions" in head and "no other page's body is copied" in head
 
@@ -619,7 +625,7 @@ async def test_a_pinned_sampler_id_skips_the_title_search(tmp_path):
     client = FakeClient(extra_sampler_hits=3)
     assert await mod.main(["--out", str(out), "--sampler-id", "900"], client) == 0
     assert not any(c[0] == "search" and c[1].startswith("type = page") for c in client.calls)
-    text = out.read_text()
+    text = out.read_text(encoding="utf-8")
     assert "sampler_identified_by: page id" in text
     assert "identified by title only" not in text
 
@@ -630,14 +636,14 @@ async def test_a_sampler_space_narrows_the_title_search(tmp_path):
     out = tmp_path / "p.md"
     assert await mod.main(["--out", str(out), "--sampler-space", "OPS"], client) == 0
     assert client.calls[0][1].endswith('AND space = "OPS"')
-    assert "sampler_identified_by: space and title" in out.read_text()
+    assert "sampler_identified_by: space and title" in out.read_text(encoding="utf-8")
 
 
 async def test_a_title_only_sampler_says_it_is_unproven(tmp_path):
     mod = _script()
     out = tmp_path / "p.md"
     await mod.main(["--out", str(out)], FakeClient())
-    text = out.read_text()
+    text = out.read_text(encoding="utf-8")
     assert "sampler_identified_by: title only" in text
     assert "identified by title only: unproven" in text
 

@@ -263,7 +263,7 @@ class Dep:
         return self.git("rev-parse", "HEAD")
 
     def called(self) -> list[str]:
-        return self.calls.read_text().split() if self.calls.exists() else []
+        return self.calls.read_text(encoding="utf-8").split() if self.calls.exists() else []
 
     @property
     def ledger(self) -> Path:
@@ -272,7 +272,7 @@ class Dep:
     def ledger_rows(self) -> dict[str, list[str]]:
         return {
             l.split("\t")[0]: l.split("\t")
-            for l in self.ledger.read_text().splitlines()
+            for l in self.ledger.read_text(encoding="utf-8").splitlines()
             if l and not l.startswith("#")
         }
 
@@ -293,7 +293,11 @@ class Dep:
         placeholders: tuple[str, ...] = (),
     ):
         locks, digests = {}, {}
-        for line in (self.repo / "deploy" / "single" / "images.txt").read_text().splitlines():
+        for line in (
+            (self.repo / "deploy" / "single" / "images.txt")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ):
             parts = line.split("#", 1)[0].split()
             if len(parts) == 6:
                 _key, path, _cons, lock, dig, _comp = parts
@@ -339,7 +343,9 @@ class Dep:
         """Every manifest row `done` at the installed release: an install that
         completed under the ledger."""
         rows = ["# ledger.tsv — prepared by the test"]
-        for line in (self.repo / "deploy" / "single" / "steps.tsv").read_text().splitlines():
+        for line in (
+            (self.repo / "deploy" / "single" / "steps.tsv").read_text(encoding="utf-8").splitlines()
+        ):
             if line and not line.startswith("#"):
                 phase, step = line.split("\t")[:2]
                 rows.append(f"{phase}/{step}\tdone\t{version}\t2026-10-01T00:00:00Z\tnone\t")
@@ -559,7 +565,9 @@ def test_after_a_clean_acquisition_it_merges_and_runs_the_post_merge_phases_in_o
     # The post-merge fetch wrote the REAL refs and manifest; the rows the
     # update ran are recorded at the new release, the rest left where they were.
     assert (dep.state / "installed.manifest").exists()
-    assert "CC_IMG_NEO4J=docker.io/library/neo4j:5.26.33" in (dep.repo / ".env").read_text()
+    assert "CC_IMG_NEO4J=docker.io/library/neo4j:5.26.33" in (dep.repo / ".env").read_text(
+        encoding="utf-8"
+    )
     rows = dep.ledger_rows()
     # stack among them since v2.57.0: the update DEPLOYS what it acquired.
     for step in (
@@ -573,7 +581,9 @@ def test_after_a_clean_acquisition_it_merges_and_runs_the_post_merge_phases_in_o
     assert rows["boot/boot-api"][2] == OLD
     # The stage was sparse: what the acquisition reads, never docs/vendor.
     stage_cmd = [
-        l for l in dep.log.read_text().splitlines() if l.startswith("npm install --no-package-lock")
+        l
+        for l in dep.log.read_text(encoding="utf-8").splitlines()
+        if l.startswith("npm install --no-package-lock")
     ]
     assert any("/stage/tree/web" in l for l in stage_cmd), stage_cmd
 
@@ -588,7 +598,7 @@ def test_with_an_operator_provided_npm_tree_the_staged_run_installs_nothing_and_
     _set(dep.repo / ".env", {"CC_COCKPIT_NPM_PREINSTALLED": "1"})
     marker = dep.repo / "web" / "node_modules" / "operators-own.txt"
     marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text("installed by hand\n")
+    marker.write_text("installed by hand\n", encoding="utf-8")
     dep.fill_ledger()
     r = dep.update("apply", CC_UPDATE_DRIVEN="1")
 
@@ -597,7 +607,7 @@ def test_with_an_operator_provided_npm_tree_the_staged_run_installs_nothing_and_
         "WARN cockpit: CC_COCKPIT_NPM_PREINSTALLED=1 — the new release's npm tree was NOT acquired"
         in r.stdout
     )
-    npm = [l for l in dep.log.read_text().splitlines() if l.startswith("npm ")]
+    npm = [l for l in dep.log.read_text(encoding="utf-8").splitlines() if l.startswith("npm ")]
     assert not [l for l in npm if "/stage/tree/web" in l], npm
     assert not [l for l in npm if l.startswith("npm install")], npm
     assert dep.head() == dep.git("rev-parse", "upstream"), "the warning stopped the merge"
@@ -627,7 +637,7 @@ def test_with_n8n_the_facade_workflows_are_the_stack_phases_not_a_step_of_their_
     assert not any(l.startswith(("PASS n8n:", "FAIL n8n:")) for l in r.stdout.splitlines()), (
         r.stdout
     )
-    podman = dep.log.read_text()
+    podman = dep.log.read_text(encoding="utf-8")
     assert "import:workflow" not in podman and "container exists cc-n8n" not in podman, podman
 
 
@@ -658,7 +668,7 @@ def _label_file(dep: Dep, ref: str) -> Path:
 def _builds(dep: Dep) -> list[tuple[str, str]]:
     """(tag, label) per `podman build`, in the order they ran."""
     out = []
-    for line in dep.log.read_text().splitlines():
+    for line in dep.log.read_text(encoding="utf-8").splitlines():
         if line.startswith("podman build"):
             tag = line.split(" -t ", 1)[1].split()[0]
             label = line.split(" --label cc.build-inputs=", 1)[1].split()[0]
@@ -686,12 +696,12 @@ def test_a_stop_after_the_staged_build_leaves_the_live_image_tag_alone(dep: Dep)
     )
     builds = _builds(dep)
     assert [t for t, _ in builds] == [ASIDE], builds
-    assert _label_file(dep, LOCAL).read_text().strip() == old, (
+    assert _label_file(dep, LOCAL).read_text(encoding="utf-8").strip() == old, (
         "the staged build moved the LIVE tag: a stop before the merge would leave new "
         "containers and sandbox sessions on the NEW image under the OLD code"
     )
-    assert _label_file(dep, ASIDE).read_text().strip() == builds[0][1]
-    assert "podman untag" not in dep.log.read_text()
+    assert _label_file(dep, ASIDE).read_text(encoding="utf-8").strip() == builds[0][1]
+    assert "podman untag" not in dep.log.read_text(encoding="utf-8")
     _untouched(dep, head, env, led)
 
 
@@ -712,14 +722,14 @@ def test_the_post_merge_fetch_builds_the_live_tag_from_the_same_inputs_and_drops
     # build a cache hit on a real engine.
     assert [t for t, _ in builds] == [ASIDE, LOCAL], builds
     assert builds[0][1] == builds[1][1]
-    assert _label_file(dep, LOCAL).read_text().strip() == builds[1][1]
-    log = dep.log.read_text().splitlines()
+    assert _label_file(dep, LOCAL).read_text(encoding="utf-8").strip() == builds[1][1]
+    log = dep.log.read_text(encoding="utf-8").splitlines()
     live_build = next(
         i for i, l in enumerate(log) if l.startswith("podman build") and f"-t {LOCAL} " in l
     )
     untag = [i for i, l in enumerate(log) if l == f"podman untag {ASIDE} {ASIDE}"]
     assert untag and untag[0] > live_build, "the aside tag was not dropped after the live build"
-    assert ASIDE not in (dep.tmp / "built").read_text().split()
+    assert ASIDE not in (dep.tmp / "built").read_text(encoding="utf-8").split()
 
 
 @drives_installer
@@ -729,7 +739,7 @@ def test_the_staged_checkout_is_sparse(dep: Dep, tmp_path: Path):
     dep.fill_ledger()
     setup = dep.repo / "deploy" / "single" / "setup.sh"
     seen = tmp_path / "seen.txt"
-    text = setup.read_text().replace(
+    text = setup.read_text(encoding="utf-8").replace(
         "phase_fetch() { if (( STAGED ));",
         f'phase_fetch() {{ (( STAGED )) && ls -A "$REPO_ROOT" "$REPO_ROOT/docs" "$HERE/phases" > "{seen}" 2>&1; if (( STAGED ));',
     )
@@ -744,7 +754,7 @@ def test_the_staged_checkout_is_sparse(dep: Dep, tmp_path: Path):
 
     dep.update("apply")
 
-    listing = seen.read_text()
+    listing = seen.read_text(encoding="utf-8")
     assert "deploy" in listing and "central_command" in listing and "VERSION" in listing, listing
     assert "No such file" in listing, f"docs/ was checked out into the stage:\n{listing}"
     # The phase files the staged setup.sh sources (v2.58.0) come along with
@@ -820,7 +830,9 @@ def test_apply_with_nothing_imported_leaves_an_unfinished_install_to_setup(dep: 
     finish — the install's resume is ./setup.sh's, and apply says so instead
     of redeploying."""
     dep.fill_ledger(OLD)
-    text = dep.ledger.read_text().replace("verify/selfcheck\tdone", "verify/selfcheck\tfailed")
+    text = dep.ledger.read_text(encoding="utf-8").replace(
+        "verify/selfcheck\tdone", "verify/selfcheck\tfailed"
+    )
     write_lf(dep.ledger, text)
     _nothing_imported(dep)
     head, env, led = dep.head(), (dep.repo / ".env").read_bytes(), dep.ledger.read_bytes()
@@ -841,7 +853,9 @@ def test_a_retired_steps_stale_row_is_not_an_update_to_finish(dep: Dep):
     forever. It must not read as "this tree moved", or every open row of the
     install would be redeployed by apply as an unfinished update."""
     dep.fill_ledger(OLD)
-    text = dep.ledger.read_text().replace("verify/selfcheck\tdone", "verify/selfcheck\tfailed")
+    text = dep.ledger.read_text(encoding="utf-8").replace(
+        "verify/selfcheck\tdone", "verify/selfcheck\tfailed"
+    )
     text += "fetch/image-graphiti\tdone\t2.0.0\t2026-09-01T00:00:00Z\tnone\t\n"
     write_lf(dep.ledger, text)
     _nothing_imported(dep)
@@ -860,7 +874,10 @@ def test_apply_with_nothing_to_apply_names_an_open_row_outside_the_update(dep: D
     is complete" while test/test was failed. It says only what it checked —
     the update's phases — and hands any other open row to ./setup.sh."""
     dep.fill_ledger(OLD)
-    write_lf(dep.ledger, dep.ledger.read_text().replace("test/test\tdone", "test/test\tfailed"))
+    write_lf(
+        dep.ledger,
+        dep.ledger.read_text(encoding="utf-8").replace("test/test\tdone", "test/test\tfailed"),
+    )
     _nothing_imported(dep)
 
     r = dep.update("apply")
@@ -891,7 +908,7 @@ def test_apply_resumes_an_update_that_merged_and_stopped(dep: Dep):
     dep.fill_ledger(OLD)
     dep.git("merge", "-q", "--ff-only", "upstream")
     rows = []
-    for line in dep.ledger.read_text().splitlines():
+    for line in dep.ledger.read_text(encoding="utf-8").splitlines():
         if line.startswith("fetch/"):
             line = line.replace(f"\tdone\t{OLD}\t", f"\tdone\t{NEW}\t")
         elif line.startswith("llm/catalog-filled\t"):
@@ -937,14 +954,17 @@ def _run_runner(dep: Dep) -> tuple[subprocess.CompletedProcess, dict]:
     # The runner's own health waits are a minute and a half; nothing here may
     # wait on them (the API never answers in this rig).
     write_lf(
-        runner, runner.read_text().replace("seq 1 90", "seq 1 1").replace("seq 1 30", "seq 1 1")
+        runner,
+        runner.read_text(encoding="utf-8")
+        .replace("seq 1 90", "seq 1 1")
+        .replace("seq 1 30", "seq 1 1"),
     )
     r = run_driver(
         [_bash(), str(runner), NEW, str(dep.repo / "deploy" / "single")],
         cwd=Path.cwd(),
         env=dep.env(CC_UPDATE_DIR=str(upd)),
     )
-    return r, json.loads((upd / "status.json").read_text())
+    return r, json.loads((upd / "status.json").read_text(encoding="utf-8"))
 
 
 @drives_installer
@@ -955,7 +975,7 @@ def test_update_run_does_not_roll_back_the_adoption_pause(dep: Dep):
     assert status["state"] == "failed" and status["phase"] == "operator-action", status
     assert "predates the install ledger" in status["error"], status
     assert "./setup.sh" in status["error"], status
-    log = (dep.state / "update" / "apply.log").read_text()
+    log = (dep.state / "update" / "apply.log").read_text(encoding="utf-8")
     assert "update.sh rollback" not in log and "PASS reset:" not in log
 
 
@@ -1050,7 +1070,7 @@ def _plain_tree(tmp_path: Path) -> Path:
 
 
 def _version() -> str:
-    for line in (ROOT / "VERSION").read_text().splitlines():
+    for line in (ROOT / "VERSION").read_text(encoding="utf-8").splitlines():
         if line.startswith("version="):
             return line.split("=", 1)[1].strip()
     raise AssertionError("no version")
@@ -1084,7 +1104,7 @@ def _setup(repo: Path, *args: str, path_prefix: str | None = None):
 
 
 def _rows(tmp_path: Path) -> dict[str, list[str]]:
-    led = (tmp_path / "state" / "ledger.tsv").read_text()
+    led = (tmp_path / "state" / "ledger.tsv").read_text(encoding="utf-8")
     return {
         l.split("\t")[0]: l.split("\t") for l in led.splitlines() if l and not l.startswith("#")
     }
@@ -1106,7 +1126,9 @@ def test_the_suite_runs_even_while_the_api_answers(tmp_path: Path, api_up: int):
 
     r = _setup(repo, "test")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "-m pytest -q" in ran.read_text(), "the suite did not run under a healthy API"
+    assert "-m pytest -q" in ran.read_text(encoding="utf-8"), (
+        "the suite did not run under a healthy API"
+    )
     assert "PASS test: the offline suite is green" in r.stdout, r.stdout
     assert "skipped" not in r.stdout
     assert _rows(tmp_path)["test/test"][1] == "done"
@@ -1160,8 +1182,10 @@ exit 0
     assert r.returncode == 1, r.stdout + r.stderr
     assert "FAIL cockpit:" in r.stdout, r.stdout
     assert "PASS cockpit: cockpit built" not in r.stdout
-    assert calls.read_text().split("\n")[0] == "npm install --no-package-lock"
-    assert "npm run build" not in calls.read_text(), "the build ran after a failed npm install"
+    assert calls.read_text(encoding="utf-8").split("\n")[0] == "npm install --no-package-lock"
+    assert "npm run build" not in calls.read_text(encoding="utf-8"), (
+        "the build ran after a failed npm install"
+    )
     assert _rows(tmp_path)["app/cockpit"][1] == "failed"
 
 
@@ -1193,7 +1217,7 @@ def test_machine_sh_stderr_is_logged_with_the_proxy_value_removed(tmp_path: Path
     )
     r = subprocess.run([_bash(), "-c", script], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr
-    text = log.read_text()
+    text = log.read_text(encoding="utf-8")
     assert text.count("\n") == 1, "an empty stderr writes nothing"
     assert "machine-ssh: `sudo tee /etc/x` exited 1" in text, text
     for leaked in ("s3cret", "agent", "proxy.corp.example", "bob:pw"):

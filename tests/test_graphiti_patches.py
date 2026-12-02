@@ -98,30 +98,33 @@ DELTA_NEW = ["p = 1", "q = 40", "r = 3", "r2 = 35", "s = 4", ""]
 
 
 def _tree(tmp_path: Path, *, version: str = gp.PINNED_VERSION, beta: list[str] = BETA_OLD):
+    # Every tree file is written LF, as a wheel installs it: the applier matches
+    # exact lines, and a bare write_text writes CRLF on Windows.
     site = tmp_path / "site"
     (site / "pkg").mkdir(parents=True)
-    (site / "pkg" / "alpha.py").write_text("\n".join(ALPHA_OLD))
-    (site / "pkg" / "beta.py").write_text("\n".join(beta))
-    (site / "pkg" / "gamma.py").write_text("\n".join(GAMMA_OLD))
-    (site / "pkg" / "delta.py").write_text("\n".join(DELTA_OLD))
+    (site / "pkg" / "alpha.py").write_text("\n".join(ALPHA_OLD), encoding="utf-8", newline="\n")
+    (site / "pkg" / "beta.py").write_text("\n".join(beta), encoding="utf-8", newline="\n")
+    (site / "pkg" / "gamma.py").write_text("\n".join(GAMMA_OLD), encoding="utf-8", newline="\n")
+    (site / "pkg" / "delta.py").write_text("\n".join(DELTA_OLD), encoding="utf-8", newline="\n")
     dist = site / f"graphiti_core-{version}.dist-info"
     dist.mkdir()
     (dist / "METADATA").write_text(
-        f"Metadata-Version: 2.4\nName: graphiti-core\nVersion: {version}\n\nbody\n"
+        f"Metadata-Version: 2.4\nName: graphiti-core\nVersion: {version}\n\nbody\n",
+        encoding="utf-8",
     )
     pdir = tmp_path / "patches"
     pdir.mkdir()
     # The applier reads the real names; here they carry the synthetic diffs.
-    (pdir / gp.PATCH_FILES[0]).write_text(PATCH_A)
-    (pdir / gp.PATCH_FILES[1]).write_text(PATCH_B)
-    (pdir / gp.PATCH_FILES[2]).write_text(PATCH_C)
-    (pdir / gp.PATCH_FILES[3]).write_text(PATCH_D)
-    (pdir / gp.PATCH_FILES[4]).write_text(PATCH_E)
+    (pdir / gp.PATCH_FILES[0]).write_text(PATCH_A, encoding="utf-8", newline="\n")
+    (pdir / gp.PATCH_FILES[1]).write_text(PATCH_B, encoding="utf-8", newline="\n")
+    (pdir / gp.PATCH_FILES[2]).write_text(PATCH_C, encoding="utf-8", newline="\n")
+    (pdir / gp.PATCH_FILES[3]).write_text(PATCH_D, encoding="utf-8", newline="\n")
+    (pdir / gp.PATCH_FILES[4]).write_text(PATCH_E, encoding="utf-8", newline="\n")
     return site, pdir
 
 
 def _read(site: Path, name: str) -> str:
-    return (site / "pkg" / name).read_text()
+    return (site / "pkg" / name).read_text(encoding="utf-8")
 
 
 def test_apply_patches_every_hunk_and_reports_each_file(tmp_path):
@@ -155,7 +158,9 @@ def test_second_run_is_a_no_op(tmp_path):
 
 def test_a_half_applied_file_finishes_the_missing_hunk(tmp_path):
     site, pdir = _tree(tmp_path)
-    (site / "pkg" / "alpha.py").write_text("\n".join(ALPHA_OLD).replace("return 2", "return 22"))
+    (site / "pkg" / "alpha.py").write_text(
+        "\n".join(ALPHA_OLD).replace("return 2", "return 22"), encoding="utf-8", newline="\n"
+    )
     assert gp.patch_state(site, pdir)[gp.PATCH_FILES[0]] == "unknown"
     gp.apply_patches(site, pdir)
     assert _read(site, "alpha.py") == "\n".join(ALPHA_NEW)
@@ -166,7 +171,7 @@ def test_a_patch_stacked_on_an_earlier_one_applies_over_a_file_that_has_only_the
     fourth reads as patched, the fifth as pristine, and one run finishes it with
     both recognisable afterwards."""
     site, pdir = _tree(tmp_path)
-    (site / "pkg" / "delta.py").write_text("\n".join(DELTA_D))
+    (site / "pkg" / "delta.py").write_text("\n".join(DELTA_D), encoding="utf-8", newline="\n")
     state = gp.patch_state(site, pdir)
     assert state[gp.PATCH_FILES[3]] == "patched" and state[gp.PATCH_FILES[4]] == "pristine"
     gp.apply_patches(site, pdir)
@@ -190,7 +195,7 @@ def test_a_mismatch_fails_loudly_and_writes_nothing_anywhere(tmp_path):
 def test_context_is_exact_no_fuzz(tmp_path):
     site, pdir = _tree(tmp_path)
     # One context line differs by trailing whitespace: a fuzzy applier would take it.
-    (site / "pkg" / "beta.py").write_text("x = 1 \ny = 2\nz = 3\n")
+    (site / "pkg" / "beta.py").write_text("x = 1 \ny = 2\nz = 3\n", encoding="utf-8", newline="\n")
     with pytest.raises(gp.PatchError):
         gp.apply_patches(site, pdir)
 
@@ -201,12 +206,19 @@ def test_write_is_atomic_hardlink_safe_and_keeps_the_mode(tmp_path):
     cache_link = tmp_path / "uv-cache-copy.py"  # what uv's cache looks like to us
     os.link(target, cache_link)
     os.chmod(target, 0o640)
-    original = cache_link.read_text()
+    # NTFS keeps only the read-only bit, so there 0o640 reads back as 0o666:
+    # the applier must hand back whatever mode the file had.
+    mode = stat.S_IMODE(target.stat().st_mode)
+    if os.name != "nt":
+        assert mode == 0o640
+    original = cache_link.read_text(encoding="utf-8")
     gp.apply_patches(site, pdir)
-    assert target.read_text() == "\n".join(ALPHA_NEW)
-    assert cache_link.read_text() == original, "the other hardlink was written through"
+    assert target.read_text(encoding="utf-8") == "\n".join(ALPHA_NEW)
+    assert cache_link.read_text(encoding="utf-8") == original, (
+        "the other hardlink was written through"
+    )
     assert target.stat().st_ino != cache_link.stat().st_ino
-    assert stat.S_IMODE(target.stat().st_mode) == 0o640
+    assert stat.S_IMODE(target.stat().st_mode) == mode
     assert not list((site / "pkg").glob(".*.tmp"))
 
 
@@ -326,14 +338,14 @@ def _patched_create_entity_node_embeddings(tmp_path: Path):
     if gp.patch_state(site)[ENTITY_PATCH] == "patched":
         ((_, files),) = [p for p in gp._load_patches(gp.PATCH_DIR) if p[0] == ENTITY_PATCH]
         for fp in files:
-            lines = (site / fp.path).read_text().split("\n")
+            lines = (site / fp.path).read_text(encoding="utf-8").split("\n")
             for h in fp.hunks:
                 n = len(h.new)
                 at = next(i for i in range(len(lines) - n + 1) if tuple(lines[i : i + n]) == h.new)
                 lines[at : at + n] = list(h.old)
-            (site / fp.path).write_text("\n".join(lines))
+            (site / fp.path).write_text("\n".join(lines), encoding="utf-8", newline="\n")
         assert gp.patch_state(site)[ENTITY_PATCH] == "pristine"
-    before = (site / "graphiti_core" / "nodes.py").read_text()
+    before = (site / "graphiti_core" / "nodes.py").read_text(encoding="utf-8")
     gp.apply_patches(site)
 
     def lift(text: str):
@@ -347,7 +359,7 @@ def _patched_create_entity_node_embeddings(tmp_path: Path):
         exec(compile(ast.Module([fn], []), "nodes.py", "exec"), scope)
         return scope["create_entity_node_embeddings"]
 
-    return lift(before), lift((site / "graphiti_core" / "nodes.py").read_text())
+    return lift(before), lift((site / "graphiti_core" / "nodes.py").read_text(encoding="utf-8"))
 
 
 class _Node:
@@ -397,7 +409,7 @@ def test_the_third_patch_has_one_hunk_at_the_one_seam_and_names_the_left_alone_o
     assert [(f.path, len(f.hunks)) for f in files] == [("graphiti_core/nodes.py", 1)]
     header = " ".join(
         ln.lstrip("# ")
-        for ln in (gp.PATCH_DIR / ENTITY_PATCH).read_text().splitlines()
+        for ln in (gp.PATCH_DIR / ENTITY_PATCH).read_text(encoding="utf-8").splitlines()
         if ln.startswith("#")
     )
     assert "generate_name_embedding" in header and "NOT on the add_episode path" in header
@@ -414,7 +426,7 @@ def test_the_ingest_gate_refuses_extraction_while_the_third_patch_is_pristine(
     # The real applier puts all three on a synthetic tree; the third is then taken
     # back out, which is what an install that predates the patch looks like.
     gp.apply_patches(site, pdir)
-    (site / "pkg" / "gamma.py").write_text("\n".join(GAMMA_OLD))
+    (site / "pkg" / "gamma.py").write_text("\n".join(GAMMA_OLD), encoding="utf-8", newline="\n")
 
     state = gp.patch_state(site, pdir)
     assert state == {
@@ -456,7 +468,7 @@ def _patched_name_lane(tmp_path: Path) -> dict:
     if gp.installed_version(site) != gp.PINNED_VERSION:
         pytest.skip("installed graphiti-core is not the pinned version")
     gp.apply_patches(site)
-    text = (site / "graphiti_core/utils/maintenance/node_operations.py").read_text()
+    text = (site / "graphiti_core/utils/maintenance/node_operations.py").read_text(encoding="utf-8")
     wanted = {
         "_name_tokens",
         "_rank_name_candidates",
@@ -586,12 +598,12 @@ def _scratch_node_ops(tmp_path: Path) -> Path:
 def _reverse(site: Path, patch_name: str) -> None:
     ((_, files),) = [p for p in gp._load_patches(gp.PATCH_DIR) if p[0] == patch_name]
     for fp in files:
-        lines = (site / fp.path).read_text().split("\n")
+        lines = (site / fp.path).read_text(encoding="utf-8").split("\n")
         for h in fp.hunks:
             n = len(h.new)
             at = next(i for i in range(len(lines) - n + 1) if tuple(lines[i : i + n]) == h.new)
             lines[at : at + n] = list(h.old)
-        (site / fp.path).write_text("\n".join(lines))
+        (site / fp.path).write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
 
 def _patched_alias_lane(tmp_path: Path) -> dict:
@@ -602,7 +614,7 @@ def _patched_alias_lane(tmp_path: Path) -> dict:
 
     site = _scratch_node_ops(tmp_path)
     gp.apply_patches(site)
-    tree = ast.parse((site / _NODE_OPS).read_text())
+    tree = ast.parse((site / _NODE_OPS).read_text(encoding="utf-8"))
     wanted = {
         "_name_tokens",
         "_rank_name_candidates",
@@ -732,13 +744,13 @@ def test_the_fifth_patch_applies_over_the_previous_fourth_and_leaves_it_recognis
     if gp.patch_state(site)[NAME_PATCH] == "patched":
         _reverse(site, NAME_PATCH)
     assert gp.patch_state(site)[NAME_PATCH] == "pristine"
-    pristine = (site / _NODE_OPS).read_text()
+    pristine = (site / _NODE_OPS).read_text(encoding="utf-8")
 
     gp.apply_patches(site)
-    from_pristine = (site / _NODE_OPS).read_text()
+    from_pristine = (site / _NODE_OPS).read_text(encoding="utf-8")
     assert set(gp.patch_state(site).values()) == {"patched"}
 
-    (site / _NODE_OPS).write_text(pristine)
+    (site / _NODE_OPS).write_text(pristine, encoding="utf-8", newline="\n")
     original = gp.PATCH_FILES
     try:
         gp.PATCH_FILES = original[:-1]
@@ -748,7 +760,7 @@ def test_the_fifth_patch_applies_over_the_previous_fourth_and_leaves_it_recognis
     assert gp.patch_state(site)[NAME_PATCH] == "patched"
     assert gp.patch_state(site)[ALIAS_PATCH] == "pristine"
     gp.apply_patches(site)
-    assert (site / _NODE_OPS).read_text() == from_pristine
+    assert (site / _NODE_OPS).read_text(encoding="utf-8") == from_pristine
     assert set(gp.patch_state(site).values()) == {"patched"}
 
 
@@ -756,7 +768,7 @@ def test_the_fifth_patch_comes_after_the_fourth_and_its_header_says_why():
     assert gp.PATCH_FILES.index(ALIAS_PATCH) == gp.PATCH_FILES.index(NAME_PATCH) + 1
     header = " ".join(
         ln.lstrip("# ")
-        for ln in (gp.PATCH_DIR / ALIAS_PATCH).read_text().splitlines()
+        for ln in (gp.PATCH_DIR / ALIAS_PATCH).read_text(encoding="utf-8").splitlines()
         if ln.startswith("#")
     )
     assert "aliases" in header and "rebinds" in header and "NEW block" in header
@@ -775,7 +787,7 @@ def test_an_exact_alias_is_indexed_like_an_exact_name(tmp_path):
 
     site = _scratch_node_ops(tmp_path)
     gp.apply_patches(site)
-    text = (site / _NODE_OPS).read_text()
+    text = (site / _NODE_OPS).read_text(encoding="utf-8")
     assert "\n_build_candidate_indexes = _build_alias_candidate_indexes\n" in text
     tree = ast.parse(text)
     fn = next(

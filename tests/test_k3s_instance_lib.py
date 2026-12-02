@@ -26,10 +26,8 @@ root is refused here: the updater rebuilds as the owner and never as root.
 
 from __future__ import annotations
 
-import grp
 import json
 import os
-import pwd
 import re
 import shutil
 import stat
@@ -42,6 +40,12 @@ pytestmark = pytest.mark.skipif(
     os.name == "nt" or not shutil.which("bash") or not shutil.which("getent"),
     reason="POSIX bash, GNU stat and getent needed",
 )
+
+# The k3s profile is Linux-only, and `grp`/`pwd` do not exist on Windows: a
+# module-level import there was a collection ERROR, which the skip above never
+# reaches, and it failed the whole `pytest -q` gate.
+grp = pytest.importorskip("grp", reason="POSIX bash, GNU stat and getent needed")
+pwd = pytest.importorskip("pwd", reason="POSIX bash, GNU stat and getent needed")
 
 ROOT = Path(__file__).resolve().parents[1]
 K3S = ROOT / "deploy" / "k3s"

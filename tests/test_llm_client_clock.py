@@ -126,9 +126,9 @@ def test_no_model_client_holds_its_own_read_timeout():
 
     root = Path(__file__).resolve().parents[1] / "central_command"
     for rel in ("runtime/models.py", "integrations/graphiti_client.py", "ingest/entities.py"):
-        src = (root / rel).read_text()
+        src = (root / rel).read_text(encoding="utf-8")
         assert "http_client.openai_client(" in src or "http_client.llm_timeout()" in src, rel
-    src = (root / "ingest/entities.py").read_text()
+    src = (root / "ingest/entities.py").read_text(encoding="utf-8")
     assert not re.search(r"AsyncClient\(timeout=\d", src), "the extractor grew a private clock back"
 
 

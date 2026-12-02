@@ -70,12 +70,12 @@ def test_no_bolt_driver_is_built_without_the_options():
     `bolt_driver_kwargs()`, and graphiti's constructor is followed by the swap."""
     root = Path(__file__).resolve().parents[1] / "central_command"
     for path in root.rglob("*.py"):
-        src = path.read_text()
+        src = path.read_text(encoding="utf-8")
         if "AsyncGraphDatabase.driver(" not in src:
             continue
         calls = src.count("AsyncGraphDatabase.driver(")
         assert src.count("bolt_driver_kwargs()") >= calls, (
             f"{path.relative_to(root)} builds a bolt driver without bolt_driver_kwargs()"
         )
-    gc = (root / "integrations/graphiti_client.py").read_text()
+    gc = (root / "integrations/graphiti_client.py").read_text(encoding="utf-8")
     assert "_give_bolt_liveness_check(driver)" in gc

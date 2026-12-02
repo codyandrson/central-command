@@ -24,6 +24,7 @@ deploy output protocol, and exits 1 on any finding, else 0.
 from __future__ import annotations
 
 import argparse
+import io
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -84,6 +85,11 @@ def parse_environ(data: bytes) -> dict[str, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # The protocol lines are UTF-8 whatever the console's code page: `-I`
+    # ignores PYTHONUTF8, so on Windows a pipe got cp1252 and the em dash in a
+    # FAIL line reached the installer's UTF-8 output as a stray 0x97 byte.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(
         prog="run_modes.py",
         description="Refuse any run-mode key (" + ", ".join(KEYS) + ").",

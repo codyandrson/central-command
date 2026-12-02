@@ -48,7 +48,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.installer_source import drives_installer, env_path, run_driver
+from tests.installer_source import LITELLM_NOWHERE, drives_installer, env_path, run_driver
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -134,7 +134,7 @@ def tree(tmp_path: Path) -> Path:
     (tmp_path / "home").mkdir()
     state = tmp_path / "state"
     state.mkdir()
-    _set(repo / ".env", {"CC_STATE_DIR": env_path(state)})
+    _set(repo / ".env", {"CC_STATE_DIR": env_path(state), **LITELLM_NOWHERE})
     return repo
 
 

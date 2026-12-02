@@ -38,7 +38,7 @@ def test_no_collection_of_issue_type_names_remains_in_the_package():
     list of valid types — the thing the instance, not this codebase, knows."""
     offenders = []
     for path in _sources():
-        for node in ast.walk(ast.parse(path.read_text())):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
                 names = {
                     e.value
@@ -55,7 +55,7 @@ def test_no_issue_type_name_is_a_default_or_a_fallback_in_code():
     "Task")`: a missing type is refused by ARG_SPECS, never filled in."""
     offenders = []
     for path in _sources():
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 for d in [*node.args.defaults, *node.args.kw_defaults]:

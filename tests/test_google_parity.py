@@ -92,7 +92,7 @@ def _js(code: str, *, json_=None, nodes=None, input_=None, response=None):
         [NODE, "-e", script],
         input=json.dumps(ctx),
         capture_output=True,
-        text=True,
+        encoding="utf-8",  # node reads and writes UTF-8, whatever the console's code page
         timeout=30,
         check=False,
     )

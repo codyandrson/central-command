@@ -310,6 +310,23 @@ def env_path(path: Path | str) -> str:
     return Path(path).as_posix()
 
 
+# ── a temp install reaches no live LiteLLM ──────────────────────────────────
+# A temp install's .env starts as a copy of .env.example, whose LiteLLM answers
+# are the loopback defaults (127.0.0.1:4000) — where the host running the suite
+# may serve a REAL proxy: an install on the Windows testbed, a developer's own
+# deployment. The driver's read-only probes then sent the tree's marker admin key
+# there (2026-12-01 testbed: GET /v1/models 401s in the live proxy's log, from
+# test_single_report_redacts and test_single_driver_ledger). conftest's
+# no_live_world/no_live_model hold THIS process's settings; a driver is a bash
+# subprocess reading its own .env, so the tree answers the discard port instead,
+# where nothing listens and a connection is refused at once.
+NOWHERE_PORT = "9"
+LITELLM_NOWHERE = {
+    "CC_LITELLM_PORT": NOWHERE_PORT,
+    "CC_LLM_BASE_URL": f"http://127.0.0.1:{NOWHERE_PORT}",
+}
+
+
 def write_lf(path: Path, text: str, *, mode: int | None = None) -> Path:
     """Write `text` with LF line endings on every OS. `Path.write_text` turns
     each "\\n" into "\\r\\n" on Windows, and a stub's DATA read back by

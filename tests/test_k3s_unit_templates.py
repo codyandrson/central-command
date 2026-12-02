@@ -167,6 +167,12 @@ def test_the_render_refuses_a_missing_argument_and_a_missing_template(tmp_path):
     assert r.returncode != 0 and r.stdout == b""
 
 
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="a k3s unit renders on its Linux host; under Git Bash the MSYS runtime "
+    "re-globs an argument from a native parent that holds a `*` and drops its "
+    "backslash before the render sees it (measured 2026-12-01), which no k3s install meets",
+)
 def test_a_value_is_literal(tmp_path):
     t = tmp_path / "x.service.in"
     t.write_text("WorkingDirectory=@CC_CHECKOUT@/web\n")

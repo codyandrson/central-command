@@ -59,7 +59,7 @@ def canonical_phases() -> list[str]:
     gate is outside the loop on purpose (it decides whether the loop runs at
     all), so the canonical list is the two halves joined.
     """
-    src = (ROOT / "deploy/single/setup.sh").read_text()
+    src = (ROOT / "deploy/single/setup.sh").read_text(encoding="utf-8")
     assert re.search(r"^\s*run_phase check; local crc=", src, flags=re.MULTILINE), (
         "the full run must start with the check gate"
     )

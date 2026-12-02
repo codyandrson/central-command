@@ -54,7 +54,7 @@ def sh(script: str, cwd: pathlib.Path = SINGLE) -> subprocess.CompletedProcess:
         [bash(), "-c", prelude + textwrap.dedent(script)],
         cwd=cwd,
         capture_output=True,
-        text=True,
+        encoding="utf-8",  # the libraries print UTF-8, whatever the console's code page
     )
 
 

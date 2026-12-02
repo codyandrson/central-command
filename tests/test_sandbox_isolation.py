@@ -102,7 +102,7 @@ def test_the_k3s_units_bind_loopback(path, module):
 
 
 def test_the_single_node_boot_phase_binds_loopback_for_the_api_and_the_runner():
-    text = (ROOT / "deploy/single/phases/boot.sh").read_text()
+    text = (ROOT / "deploy/single/phases/boot.sh").read_text(encoding="utf-8")
     by_module = {}
     for line in text.splitlines():
         for module in ("central_command.api.app:app", "central_command.sandbox.runner:app"):
@@ -136,7 +136,9 @@ def test_nothing_binds_from_settings_api_host():
     }
     for p in (ROOT / "central_command").rglob("*.py"):
         if p not in allowed:
-            assert "api_host" not in p.read_text(), f"{p.relative_to(ROOT)} reads api_host"
+            assert "api_host" not in p.read_text(encoding="utf-8"), (
+                f"{p.relative_to(ROOT)} reads api_host"
+            )
     for p in _shipped_files(*_UNITS_AND_DRIVERS):
         # CC_API_HOST is the env spelling of the setting (resolve-images.sh has an
         # unrelated registry helper that happens to be called api_host).
@@ -146,9 +148,9 @@ def test_nothing_binds_from_settings_api_host():
 
 
 def test_the_cockpit_defaults_to_loopback_and_refuses_every_interface_without_auth():
-    constants = (ROOT / "web/server/lib/constants.ts").read_text()
+    constants = (ROOT / "web/server/lib/constants.ts").read_text(encoding="utf-8")
     assert re.search(r"DEFAULT_HOST\s*=\s*'127\.0\.0\.1'", constants)
-    config = (ROOT / "web/server/lib/config.ts").read_text()
+    config = (ROOT / "web/server/lib/config.ts").read_text(encoding="utf-8")
     assert re.search(r"host:\s*process\.env\.HOST\s*\|\|\s*DEFAULT_HOST", config)
     refusal = re.search(
         r"if \(config\.host === '0\.0\.0\.0' && !config\.auth\) \{.*?process\.exit\(1\)",
@@ -214,7 +216,7 @@ def test_the_runner_job_manifest_gives_the_pod_no_host_reach_no_token_no_env_no_
 
 
 def _docs(path: Path) -> list[dict]:
-    return [d for d in yaml.safe_load_all(path.read_text()) if d]
+    return [d for d in yaml.safe_load_all(path.read_text(encoding="utf-8")) if d]
 
 
 def test_the_sandbox_manifest_denies_ingress_and_publishes_nothing():
@@ -287,7 +289,7 @@ def test_the_sandbox_reaches_the_internet_and_no_private_range():
     }
     assert {(p["protocol"], p["port"]) for p in rule["ports"]} == {("UDP", 53), ("TCP", 53)}
 
-    tombstones = (K3S / "removed.txt").read_text().splitlines()
+    tombstones = (K3S / "removed.txt").read_text(encoding="utf-8").splitlines()
     assert "cc-sandbox networkpolicy allow-all-egress" in tombstones
 
 
@@ -309,7 +311,7 @@ def test_no_manifest_exposes_the_apis_port():
 
 
 def _drill() -> str:
-    readme = (K3S / "README.md").read_text()
+    readme = (K3S / "README.md").read_text(encoding="utf-8")
     m = re.search(r"^### Sandbox reach drill\b.*?(?=^#{1,3} )", readme, re.MULTILINE | re.DOTALL)
     assert m, "deploy/k3s/README.md has no 'Sandbox reach drill' section"
     return m.group(0)
@@ -333,5 +335,5 @@ def test_the_drill_names_no_deployment_fact():
 
 
 def test_the_test_sweep_skill_points_at_the_drill():
-    text = (ROOT / ".claude/skills/cc-test-sweep/SKILL.md").read_text()
+    text = (ROOT / ".claude/skills/cc-test-sweep/SKILL.md").read_text(encoding="utf-8")
     assert "Sandbox reach drill" in text and "deploy/k3s/README.md" in text

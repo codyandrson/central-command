@@ -80,7 +80,7 @@ def test_there_is_no_embedding_fallback():
         "central_command/integrations/neo4j_writer.py",
         "central_command/integrations/graphiti_client.py",
     ):
-        for line in (ROOT / rel).read_text().splitlines():
+        for line in (ROOT / rel).read_text(encoding="utf-8").splitlines():
             if re.search(r"fallback", line, re.IGNORECASE):
                 assert re.search(r"\bno fallback\b|Never a fallback", line, re.IGNORECASE), (
                     rel,
@@ -89,7 +89,9 @@ def test_there_is_no_embedding_fallback():
 
 
 def test_the_dispatcher_no_longer_fails_open():
-    assert "fail open" not in (ROOT / "central_command/ingest/dispatcher.py").read_text()
+    assert "fail open" not in (ROOT / "central_command/ingest/dispatcher.py").read_text(
+        encoding="utf-8"
+    )
 
 
 # --- the gated write -------------------------------------------------------------------------

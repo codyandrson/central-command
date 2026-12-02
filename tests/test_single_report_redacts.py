@@ -41,6 +41,7 @@ from pathlib import Path
 import pytest
 
 from tests.installer_source import (
+    LITELLM_NOWHERE,
     drives_installer,
     env_path,
     installer_source,
@@ -122,7 +123,7 @@ def _make_tree(tmp_path: Path) -> Path:
     (tmp_path / "home").mkdir()
     state = tmp_path / "state"
     state.mkdir()
-    _set(repo / ".env", {"CC_STATE_DIR": env_path(state), **MARKERS})
+    _set(repo / ".env", {"CC_STATE_DIR": env_path(state), **LITELLM_NOWHERE, **MARKERS})
     return repo
 
 

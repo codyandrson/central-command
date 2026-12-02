@@ -361,7 +361,7 @@ def test_no_rest_version_literal_lives_outside_the_api_helper():
     deployment 404ing on all 23."""
     offenders = [
         f"{n}: {line.strip()}"
-        for n, line in enumerate(SOURCE.read_text().splitlines(), 1)
+        for n, line in enumerate(SOURCE.read_text(encoding="utf-8").splitlines(), 1)
         if re.search(r"/rest/api/[23]/", line) and not line.startswith("MYSELF_PATH = ")
     ]
     assert offenders == [], (

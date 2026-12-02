@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from central_command.api import app as app_mod
+from central_command.api.update import _bash
 from central_command.config import Settings, settings
 from central_command.integrations import provider_extras
 
@@ -74,9 +75,14 @@ def test_a_selected_provider_missing_its_package_stops_the_api_naming_the_extra(
     _select(monkeypatch, exchange=False, google=True)
     real = metadata.version
 
+    # Exactly ONE package of the extra is missing, whatever this venv holds: an
+    # installed deployment's venv carries only the extras its .env selects, so
+    # the rest of `google` may be absent for real.
     def version(dist):
         if dist == "google-auth-oauthlib":
             raise metadata.PackageNotFoundError(dist)
+        if dist in provider_extras.EXTRAS["google"]:
+            return "0"
         return real(dist)
 
     monkeypatch.setattr(metadata, "version", version)
@@ -91,7 +97,14 @@ def test_a_selected_provider_missing_its_package_stops_the_api_naming_the_extra(
 
 
 def test_the_installed_dev_set_passes():
-    _ = [metadata.version(d) for dists in provider_extras.EXTRAS.values() for d in dists]
+    # The dev install carries every extra; an installed deployment's venv only
+    # the ones its .env selects (DL-235), and the suite skips what is absent.
+    for dists in provider_extras.EXTRAS.values():
+        for d in dists:
+            try:
+                metadata.version(d)
+            except metadata.PackageNotFoundError:
+                pytest.skip(f"{d} is not installed in this venv (a provider extra)")
     assert provider_extras.missing() == []
 
 
@@ -148,14 +161,19 @@ ENV_CASES = {
 
 
 def _shell(env_file: Path) -> str:
+    # The bash the installers run under, found the way the product finds it: a
+    # bare `bash` on Windows may be WSL's, where this checkout's paths mean nothing.
+    bash = _bash()
+    if bash is None:
+        pytest.skip("bash needed")
     run = subprocess.run(
         [
-            "bash",
+            bash,
             "-c",
             '. "$1/deploy/env-lib.sh" && cc_python_extras "$2"',
             "_",
-            str(ROOT),
-            str(env_file),
+            ROOT.as_posix(),
+            env_file.as_posix(),
         ],
         capture_output=True,
         text=True,

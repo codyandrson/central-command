@@ -201,7 +201,8 @@ def test_first_run_writes_the_token_keeps_every_other_line_and_the_mode(tmp_path
     assert rc == 0, err
     assert page.status_code == 200 and "Consent received" in page.text
     assert env.read_text(encoding="utf-8") == ENV + f"\nCC_GOOGLE_REFRESH_TOKEN={rt}\n"
-    assert (env.stat().st_mode & 0o777) == 0o640
+    if os.name != "nt":  # NTFS keeps no mode bits
+        assert (env.stat().st_mode & 0o777) == 0o640
     assert "Wrote CC_GOOGLE_REFRESH_TOKEN" in out
     fd = capfd.readouterr()
     _secrets_absent(out, err, fd.out, fd.err, extra=(rt,))
@@ -220,7 +221,8 @@ def test_a_rerun_replaces_the_one_key_and_nothing_else(tmp_path, capfd):
     text = env.read_text(encoding="utf-8")
     assert text == ENV + f"\nCC_GOOGLE_REFRESH_TOKEN={rt}\nCC_AFTER=2\n"
     assert text.count("CC_GOOGLE_REFRESH_TOKEN=") == 1
-    assert (env.stat().st_mode & 0o777) == 0o600
+    if os.name != "nt":  # NTFS keeps no mode bits
+        assert (env.stat().st_mode & 0o777) == 0o600
     assert "Replaced CC_GOOGLE_REFRESH_TOKEN" in out
     fd = capfd.readouterr()
     _secrets_absent(out, err, fd.out, fd.err, extra=(rt, "1//old-token"))

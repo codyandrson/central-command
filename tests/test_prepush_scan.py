@@ -30,6 +30,8 @@ from pathlib import Path
 
 import pytest
 
+from central_command.api.update import _bash
+
 ROOT = Path(__file__).resolve().parents[1]
 SCAN = ROOT / "scripts" / "prepush-scan.sh"
 ZERO = "0" * 40
@@ -387,12 +389,16 @@ def test_tree_refuses_an_unresolvable_revision(repo: Repo):
 
 
 def test_tree_refuses_outside_a_repository(tmp_path: Path):
-    if not shutil.which("bash") or not shutil.which("git"):
-        pytest.skip("POSIX bash and git needed")
+    # Not POSIX-only like the `repo` fixture: Git Bash runs it, found the way the
+    # product finds it (a bare `bash` on Windows may be WSL's, where this
+    # checkout's paths mean nothing).
+    bash = _bash()
+    if not bash or not shutil.which("git"):
+        pytest.skip("bash and git needed")
     lst = tmp_path / "list"
     lst.write_text(f"{IDENT}\n")
     r = subprocess.run(
-        ["bash", str(SCAN), "--tree"],
+        [bash, SCAN.as_posix(), "--tree"],
         capture_output=True,
         text=True,
         cwd=tmp_path,

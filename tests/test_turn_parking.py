@@ -344,7 +344,7 @@ _PARKING_CALLERS = {
 def _walk(callee: str, *, failed_only: bool = False) -> set[str]:
     found = set()
     for p in sorted((ROOT / "central_command").rglob("*.py")):
-        tree = ast.parse(p.read_text())
+        tree = ast.parse(p.read_text(encoding="utf-8"))
         for fn in ast.walk(tree):
             if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
@@ -369,7 +369,7 @@ def _section() -> str:
     """The outage doctrine section of the architecture document (it is one
     section since story 11; the no-tail table and the list of semantic
     landings live in it)."""
-    text = (ROOT / "docs" / "ARCHITECTURE.md").read_text()
+    text = (ROOT / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
     start = text.index("### The outage doctrine")
     return text[start : text.index("\n## 5.", start)]
 

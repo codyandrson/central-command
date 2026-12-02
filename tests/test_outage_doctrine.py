@@ -752,7 +752,7 @@ async def test_a_web_page_is_not_a_dependency():
 
 
 def _registry_tool_names() -> set[str]:
-    src = (REPO / "central_command/gateway/capabilities.py").read_text()
+    src = (REPO / "central_command/gateway/capabilities.py").read_text(encoding="utf-8")
     return set(re.findall(r'holder="[^"]*?\((\w+) tool\)', src))
 
 
@@ -786,7 +786,7 @@ def test_no_outage_path_says_proceed_without_it():
     nothing probed is involved (a web page), and in comments."""
     allowed_tools = {"def _read_failed"}
     for rel in ("central_command/runtime/tools.py", "central_command/runtime/consult.py"):
-        tree = ast.parse((REPO / rel).read_text())
+        tree = ast.parse((REPO / rel).read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):  # noqa: SIM102 — merging re-indents the block; formatting is a later release
                 if re.search(r"proceed without (it|them)", node.value):

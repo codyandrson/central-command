@@ -38,7 +38,7 @@ ALLOWED: dict[str, dict[str, dict[str, str]]] = {
 
 def _installed(path: str) -> str:
     spec = importlib.util.find_spec("graphiti_core")
-    return (pathlib.Path(spec.submodule_search_locations[0]) / path).read_text()
+    return (pathlib.Path(spec.submodule_search_locations[0]) / path).read_text(encoding="utf-8")
 
 
 def _dict_keys(fn_src: str, target: str) -> set[str]:
@@ -203,7 +203,9 @@ def test_reads_take_the_relationship_as_truth():
     """The canonical switch: every cockpit edge read takes its endpoints from
     the relationship, and only the audit's mismatch check still reads the
     duplicated properties."""
-    src = pathlib.Path(neo4j_writer.__file__).with_name("neo4j_reader.py").read_text()
+    src = (
+        pathlib.Path(neo4j_writer.__file__).with_name("neo4j_reader.py").read_text(encoding="utf-8")
+    )
     tree = ast.parse(src)
     for fn in (n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef)):
         body = ast.get_source_segment(src, fn)

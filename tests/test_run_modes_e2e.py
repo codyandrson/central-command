@@ -72,7 +72,7 @@ def _cli(*args):
     return subprocess.run(
         [sys.executable, "-I", str(MODULE), *args],
         capture_output=True,
-        text=True,
+        encoding="utf-8",  # what the CLI writes, whatever the console's code page
         cwd=ROOT,
         timeout=60,
     )
