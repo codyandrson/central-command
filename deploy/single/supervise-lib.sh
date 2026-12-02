@@ -31,6 +31,7 @@
 #     cc_render_logon_retry <setup-dir> <log> [attempts] [delay]
 #                                            the bash retry loop the wrapper runs
 #     cc_linger_verdict <rc> <output> <user> PASS|FAIL|NA <message>
+#     cc_logon_task_verdict <wrapper> < task.xml   is cc-boot THIS install's entry
 # ============================================================================
 
 [[ -n "${CC_SUPERVISE_LIB_LOADED:-}" ]] && return 0
@@ -204,6 +205,41 @@ cc_logon_entry_plan() { # cc_logon_entry_plan <task> <startup> <created>
   else printf 'startup write'; return 0
   fi
   if (( startup )); then printf '%s remove' "$entry"; else printf '%s leave' "$entry"; fi
+}
+
+# WHETHER the scheduled task named cc-boot is THIS install's logon entry, read
+# from its definition (`schtasks /query /tn cc-boot /xml`, on stdin) — never from
+# its name alone. A task of that name can be another install's: a v2.58.3
+# install on the 2026-12-01 testbed left a DISABLED cc-boot running an old state
+# dir's wrapper, and boot accepted it by name, so the new install had no
+# working logon entry. Ours = exactly one action, whose command (plus its
+# arguments, where schtasks split a path at a space) is <wrapper> compared
+# case-insensitively as Windows compares paths, and no <Enabled>false</Enabled>
+# anywhere (the task's own switch, or its logon trigger's). Pure.
+#   in:  <wrapper, Windows form>; the task's XML on stdin
+#   out: `ours`, or `stale <why>` (why: what is wrong with it, for the operator)
+cc_logon_task_verdict() { # cc_logon_task_verdict <wrapper, Windows form> < task.xml
+  local want="$1" xml line cmd="" args="" n=0 why="" amp='&'
+  local re_cmd='<Command>([^<]*)</Command>' re_args='<Arguments>([^<]*)</Arguments>'
+  xml="$(cat)"; xml="${xml//$'\r'/}"
+  while IFS= read -r line; do
+    if [[ "$line" =~ $re_cmd ]]; then cmd="${BASH_REMATCH[1]}"; n=$((n + 1)); fi
+    if [[ "$line" =~ $re_args ]]; then args="${BASH_REMATCH[1]}"; fi
+  done <<<"$xml"
+  if (( n != 1 )); then
+    printf 'stale it has %s actions, not one' "$n"; return 0
+  fi
+  [[ -n "$args" ]] && cmd="$cmd $args"
+  # The XML escapes; `&amp;` last, and its `&` quoted (bash 5.2's
+  # patsub_replacement reads a bare `&` in a replacement as the match).
+  cmd="${cmd//&quot;/\"}"; cmd="${cmd//&apos;/\'}"; cmd="${cmd//&lt;/<}"; cmd="${cmd//&gt;/>}"
+  cmd="${cmd//&amp;/"$amp"}"
+  cmd="${cmd#\"}"; cmd="${cmd%\"}"
+  [[ "${cmd,,}" == "${want,,}" ]] || why="it runs $cmd, not this install's $want"
+  if [[ "$xml" == *"<Enabled>false</Enabled>"* ]]; then
+    why="it is disabled${why:+, and $why}"
+  fi
+  if [[ -n "$why" ]]; then printf 'stale %s' "$why"; else printf 'ours'; fi
 }
 
 # The retry loop the wrapper hands to bash — a bash script, so the loop is

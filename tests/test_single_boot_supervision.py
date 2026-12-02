@@ -810,7 +810,7 @@ def _lib(script: str, cwd: Path = SINGLE, env: dict | None = None) -> str:
         [_bash_exe(), "-c", ". ../env-lib.sh; . ./ledger-lib.sh; . ./supervise-lib.sh\n" + script],
         cwd=cwd,
         capture_output=True,
-        text=True,
+        encoding="utf-8",  # what bash prints the renders in, whatever the console's code page
         env={**os.environ, **(env or {})},
     )
     assert r.returncode == 0, r.stderr
@@ -1005,6 +1005,73 @@ def test_the_startup_entry_is_one_call_into_the_state_dirs_wrapper():
     )
 
 
+# `schtasks /query /tn cc-boot /xml`, in the shape the 2026-12-01 testbed printed
+# it (an old install's task: disabled, another state dir's wrapper).
+_TASK_XML = """<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Settings>
+    <DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries>
+    <Enabled>{enabled}</Enabled>
+  </Settings>
+  <Triggers>
+    <LogonTrigger>
+      <StartBoundary>2026-10-03T06:04:00</StartBoundary>
+    </LogonTrigger>
+  </Triggers>
+  <Actions Context="Author">
+{actions}  </Actions>
+</Task>
+"""
+_OLD = "C:\\Users\\jdoe\\.local\\state\\central-command\\repo-6fb4d92e\\cc-boot.cmd"
+_NEW = "C:\\Users\\jdoe\\.local\\state\\central-command\\repo-9697a7e9\\cc-boot.cmd"
+
+
+def _exec(command: str, arguments: str = "") -> str:
+    args = f"      <Arguments>{arguments}</Arguments>\n" if arguments else ""
+    return f"    <Exec>\n      <Command>{command}</Command>\n{args}    </Exec>\n"
+
+
+@drives_installer
+@pytest.mark.parametrize(
+    "enabled, actions, want, verdict",
+    [
+        # The testbed's: a task of the right NAME that is not this install's entry.
+        (
+            "false",
+            _exec(_OLD),
+            _NEW,
+            f"stale it is disabled, and it runs {_OLD}, not this install's {_NEW}",
+        ),
+        ("true", _exec(_OLD), _NEW, f"stale it runs {_OLD}, not this install's {_NEW}"),
+        ("false", _exec(_NEW), _NEW, "stale it is disabled"),
+        # Ours: Windows compares paths without case.
+        ("true", _exec(_NEW.upper()), _NEW, "ours"),
+        # A path schtasks split at a space, quoted and XML-escaped, is still ours.
+        (
+            "true",
+            _exec("&quot;C:\\Users\\Jane", "Doe &amp; Co\\state\\cc-boot.cmd&quot;"),
+            "C:\\Users\\Jane Doe & Co\\state\\cc-boot.cmd",
+            "ours",
+        ),
+        ("true", _exec(_NEW) + _exec(_OLD), _NEW, "stale it has 2 actions, not one"),
+        ("true", "", _NEW, "stale it has 0 actions, not one"),
+    ],
+)
+@pytest.mark.parametrize("eol", ["\n", "\r\r\n"])
+def test_a_task_named_cc_boot_counts_only_when_enabled_and_running_this_wrapper(
+    tmp_path, enabled, actions, want, verdict, eol
+):
+    """boot/boot-at-logon used to accept any task NAMED cc-boot (2026-12-01
+    testbed: an old install's disabled task, so the new install had no working
+    logon entry). The verdict reads the definition schtasks prints — `\\r\\r\\n`
+    line ends, as it printed them there. The wrapper travels in the environment:
+    the MSYS runtime rewrites backslashes in an argument from a native parent."""
+    xml = tmp_path / "task.xml"
+    xml.write_bytes(_TASK_XML.format(enabled=enabled, actions=actions).replace("\n", eol).encode())
+    out = _lib('cc_logon_task_verdict "$WANT" < "$XML"', env={"WANT": want, "XML": xml.as_posix()})
+    assert out == verdict
+
+
 @drives_installer
 def test_the_retry_script_text():
     text = _lib(
@@ -1082,7 +1149,7 @@ def test_the_retry_script_runs_the_resume_command_until_it_can_stop(
     r = subprocess.run(
         [_bash_exe(), str(script)], capture_output=True, text=True, timeout=60, input="Jane Doe\n"
     )
-    text = log.read_text()
+    text = log.read_text(encoding="utf-8")
     assert r.returncode == final, text
     assert "STDIN" not in text, text
     assert text.count("args: --accept-warnings") == attempts, text
@@ -1114,8 +1181,8 @@ def test_the_logon_run_never_hands_the_driver_a_terminal(tmp_path: Path):
     finally:
         os.close(leader)
         os.close(follower)
-    assert r.returncode == 0, log.read_text()
-    assert "STDIN IS A TERMINAL" not in log.read_text()
+    assert r.returncode == 0, log.read_text(encoding="utf-8")
+    assert "STDIN IS A TERMINAL" not in log.read_text(encoding="utf-8")
 
 
 @posix_only

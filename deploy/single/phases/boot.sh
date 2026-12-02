@@ -530,12 +530,30 @@ phase_boot() {
       # into the same wrapper. A Startup entry beside a task is removed.
       # Existence is decided by `schtasks /query`'s EXIT STATUS, never its
       # output: from Git Bash over ssh it prints nothing (testbed, 2026-09-24).
-      local startup="$APPDATA/Microsoft/Windows/Start Menu/Programs/Startup" wrapw
+      #
+      # A task NAMED cc-boot is not enough (2026-12-01 testbed): only one that is
+      # enabled and runs THIS install's wrapper counts as there (logon_task_state).
+      # Anything else under the name — disabled, or another install's wrapper —
+      # is replaced (`/create /f`); when this shell cannot replace it, the row
+      # FAILs naming it, and no second entry is added beside it.
+      local startup wrapw tstate stale=""
       local task=0 created=0 has_startup=0 plan entry act
+      startup="$(logon_startup_dir)"
       wrapw="$(cygpath -w "$wrapper")"
-      schtasks //query //tn cc-boot >/dev/null 2>&1 && task=1
-      if (( ! task )) && schtasks //create //f //tn cc-boot //sc onlogon //tr "$wrapw" >/dev/null 2>&1; then
+      tstate="$(logon_task_state "$wrapw")"
+      case "$tstate" in
+        ours) task=1 ;;
+        none) ;;
+        *) stale="${tstate#stale }" ;;
+      esac
+      if (( ! task )) && schtasks //create //f //tn cc-boot //sc onlogon //tr "$wrapw" >/dev/null 2>&1 \
+         && [[ "$(logon_task_state "$wrapw")" == ours ]]; then
         created=1
+      fi
+      if [[ -n "$stale" ]] && (( ! created )); then
+        fail "boot-at-logon" "a scheduled task named cc-boot exists, but it is not this install's logon entry ($stale), and this shell could not replace it (an onlogon task needs an elevated shell) — from an elevated shell run: schtasks /delete /tn cc-boot /f — then ./setup.sh again"
+        note "cockpit: http://127.0.0.1:${cport}  (the feed, the drain and every schedule are OFF until you turn them on)"
+        return 0
       fi
       [[ -f "$startup/cc-boot.cmd" ]] && has_startup=1
       plan="$(cc_logon_entry_plan "$task" "$has_startup" "$created")"
@@ -547,7 +565,9 @@ phase_boot() {
         task-kept)
           pass "boot-at-logon" "scheduled task cc-boot (already registered) runs ./setup.sh (the resume command) at every logon, headless, retrying while the podman machine starts (log: $STATE_DIR/boot-at-logon.log)" ;;
         task-created)
-          pass "boot-at-logon" "scheduled task cc-boot runs ./setup.sh (the resume command) at every logon, headless, retrying while the podman machine starts (log: $STATE_DIR/boot-at-logon.log)" ;;
+          local was=""
+          [[ -n "$stale" ]] && was="re-registered (the one there was not this install's: $stale) — it "
+          pass "boot-at-logon" "scheduled task cc-boot ${was}runs ./setup.sh (the resume command) at every logon, headless, retrying while the podman machine starts (log: $STATE_DIR/boot-at-logon.log)" ;;
         startup)
           if [[ -d "$startup" ]] && cc_render_logon_startup "$wrapw" >"$startup/cc-boot.cmd" 2>/dev/null; then
             pass "boot-at-logon" "Startup-folder entry cc-boot.cmd runs ./setup.sh (the resume command) at every logon, headless, retrying while the podman machine starts (no elevation; an elevated shell can instead: schtasks /create /f /tn cc-boot /sc onlogon /tr \"$wrapw\" — the next ./setup.sh then removes the Startup entry)"
@@ -609,11 +629,41 @@ p_skills_imported() {
   return 0
 }
 
+# The user's Startup folder, where the no-elevation logon entry goes.
+logon_startup_dir() {
+  printf '%s' "$APPDATA/Microsoft/Windows/Start Menu/Programs/Startup"
+}
+
+# cc-boot as Task Scheduler holds it: `none`, `ours` (enabled, and it runs
+# <wrapper>) or `stale <why>` (supervise-lib.sh's cc_logon_task_verdict reads
+# the definition). Existence is decided by `schtasks /query`'s EXIT STATUS;
+# the definition is its /xml output (read fine from Git Bash, over ssh too,
+# on the 2026-12-01 testbed). A task that exists and prints no definition is
+# `stale`, never `ours`: unreadable is not proven.
+logon_task_state() { # logon_task_state <wrapper, Windows form>
+  schtasks //query //tn cc-boot >/dev/null 2>&1 || { printf 'none'; return 0; }
+  schtasks //query //tn cc-boot //xml 2>/dev/null | cc_logon_task_verdict "$1"
+}
+
+# boot/boot-at-logon: the wrapper and its loop are written, AND the logon entry
+# runs them — the scheduled task cc-boot when one exists (it must be THIS
+# install's and enabled; a stale one under the name is not done), else the
+# Startup-folder entry calling this wrapper.
 p_boot_at_logon() {
   cc_uname_s
   case "$UNAME_S" in
     MINGW*|MSYS*) ;;
     *) return 0 ;;
   esac
-  [[ -f "$STATE_DIR/cc-boot.cmd" && -f "$STATE_DIR/boot-at-logon.sh" ]]
+  [[ -f "$STATE_DIR/cc-boot.cmd" && -f "$STATE_DIR/boot-at-logon.sh" ]] || return 1
+  command -v schtasks >/dev/null 2>&1 || return 0
+  local wrapw entry
+  wrapw="$(cygpath -w "$STATE_DIR/cc-boot.cmd")"
+  case "$(logon_task_state "$wrapw")" in
+    ours) return 0 ;;
+    none) ;;
+    *) return 1 ;;
+  esac
+  entry="$(logon_startup_dir)/cc-boot.cmd"
+  [[ -f "$entry" ]] && [[ "$(cat "$entry")" == "$(cc_render_logon_startup "$wrapw")" ]]
 }
