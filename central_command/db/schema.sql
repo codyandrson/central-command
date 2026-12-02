@@ -700,9 +700,10 @@ on conflict (agent_id, pack) do nothing;
 -- "Every agent" as far as it is TRUE. Two are deliberately excluded, and their
 -- reasons are recorded on the agent row below rather than left to be
 -- rediscovered — a grant an agent cannot use is a lie on its profile:
---   * auditor      — build_auditor() takes no toolsets at all; it is an
---                    output_type=AuditVerdict agent, so a propose tool would
---                    never be assembled into its run.
+--   * auditor      — it is an output_type=AuditVerdict agent whose only
+--                    packs are read-only (DL-239; packs.auditor_packs()
+--                    drops anything else), so a propose tool would never be
+--                    assembled into its run.
 --   * orchestrator — already creates work through assign_work (ungated, after
 --                    an approved plan). A second, differently-governed path to
 --                    the same act is a governance trap, not a capability.
@@ -746,10 +747,18 @@ update agent set deviations = replace(deviations,
 
 update agent set deviations = trim(both ' ; ' from
         coalesce(nullif(deviations, ''), '') || '; ' ||
-        'no task-create grant: output_type=AuditVerdict, takes no toolsets')
+        'no task-create grant: output_type=AuditVerdict, holds read-only packs only (DL-239)')
  where id = 'auditor'
    and deviations not like '%no task-create grant%'
    and deviations not like '%no task-propose grant%';
+
+-- DL-239: the auditor holds read tools (derived, never granted), so "takes no
+-- toolsets" on a row written before it is no longer true. Idempotent.
+update agent set deviations = replace(deviations,
+        'no task-create grant: output_type=AuditVerdict, takes no toolsets',
+        'no task-create grant: output_type=AuditVerdict, holds read-only packs only (DL-239)')
+ where id = 'auditor'
+   and deviations like '%no task-create grant: output_type=AuditVerdict, takes no toolsets%';
 
 update agent set deviations = trim(both ' ; ' from
         coalesce(nullif(deviations, ''), '') || '; ' ||
@@ -2081,3 +2090,26 @@ exception when insufficient_privilege then
     raise warning 'cc_pgweb: could not create the read-only database UI role (%); pgweb will not log in until a superuser applies schema.sql', sqlerrm;
 end
 $$;
+
+-- The dismissal auditor's read packs (DL-239, the operator's rulings of
+-- 2026-12-02): it verifies a drafter's claim against the source, so it is
+-- granted every pure-read pack over the deployment's own sources. Ordinary
+-- grants: listed in the cockpit, revocable there. The web packs are left out
+-- on purpose (an outbound channel beside untrusted mail and private readers);
+-- the operator may grant one. Once per database (the marker below): a pack the
+-- operator revoked is never handed back by a later update. The list is pinned
+-- equal to `packs.AUDITOR_DEFAULT_PACKS` by tests/test_auditor_reads.py.
+-- Placed after every roster-widening seed above: those read "holds an active
+-- grant" as "takes toolsets" and name the auditor as excluded.
+insert into agent_grant (agent_id, pack, granted_by)
+select 'auditor', p, 'seed:auditor-read-packs'
+  from unnest(array[
+        'jira-read', 'forge-read', 'confluence-read', 'graph-read',
+        'catalog-read', 'record-read', 'activity-read', 'calendar-read',
+        'loe-read', 'mail-read', 'litellm-read']) as p
+ where exists (select 1 from agent where id = 'auditor')
+   and not exists (select 1 from app_setting where key = 'seed:auditor-read-packs')
+on conflict (agent_id, pack) do nothing;
+insert into app_setting (key, value)
+values ('seed:auditor-read-packs', '{"seeded": true}'::jsonb)
+on conflict (key) do nothing;

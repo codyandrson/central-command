@@ -108,9 +108,9 @@ async def test_audit_runs_on_the_governed_charter_and_registers_the_agent(monkey
     seen = {}
     real = auditor.build_auditor
 
-    def spy(model, charter=None):
+    def spy(model, charter=None, packs=None):
         seen["charter"] = charter
-        return real(model, charter)
+        return real(model, charter, packs)
 
     monkeypatch.setattr(auditor, "build_auditor", spy)
     record = await auditor.audit_dismissal(

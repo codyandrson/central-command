@@ -62,7 +62,7 @@ async def test_a_fresh_database_gives_every_founding_agent_but_the_auditor_the_p
         held = await _grants(agent_id)
         assert "task-create" in held, f"{agent_id} cannot create a task"
         assert "task-propose" not in held, f"{agent_id} still holds task-propose"
-    assert await _grants("auditor") == set(), "the auditor takes no toolsets"
+    assert "task-create" not in await _grants("auditor"), "the auditor holds reads only"
 
 
 @needs_pg
@@ -108,7 +108,7 @@ async def test_the_deviation_texts_say_what_is_now_true():
     finally:
         await conn.close()
     assert "no task-create grant" in rows["auditor"]
-    assert "takes no toolsets" in rows["auditor"]
+    assert "holds read-only packs only" in rows["auditor"]
     assert "holds task-create" in rows["orchestrator"]
     assert "assign_work" in rows["orchestrator"]
     assert "task-propose" not in rows["auditor"] + rows["orchestrator"]
@@ -181,7 +181,7 @@ async def test_the_widening_migration_is_additive_idempotent_and_respects_histor
         assert "task-create" in await _grants(revoked, active=False)
         assert await _grants(bare, active=False) == set()  # takes no toolsets
         assert await _grants(retired, active=False) == {"jira-read"}  # not active
-        assert await _grants("auditor", active=False) == set()
+        assert "task-create" not in await _grants("auditor", active=False)  # reads only
     finally:
         conn = await repo._conn()
         try:

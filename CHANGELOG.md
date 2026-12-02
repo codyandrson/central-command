@@ -4,6 +4,32 @@ Public what-changed record for Central Command. One entry per release or
 notable landing, newest first. The development journal behind these entries
 (incidents, milestone write-ups) is a private instance document.
 
+## 2026-12-02 — v2.143.0: the dismissal auditor checks a claim against the source
+
+- **The auditor reads the sources a dismissal rests on, instead of challenging what it cannot
+  see** (DL-239, amends DL-231). It held no tools, so a dismissal whose reason named a fact outside
+  the mail ("already tracked as a ticket", "they never wrote again") was challenged on sight and the
+  operator made the check. It now holds every read-only tool over the deployment's own sources:
+  Jira, Confluence, the forge, mail, calendar, the graph, the catalog, the record, team activity,
+  LOE and LiteLLM. It reads the ticket or searches the mailbox itself, concurs on what the mail shows plus
+  what it read, and challenges, naming the fact, when a check contradicts the claim or cannot be
+  made. The bulk-dismissal audit holds the same tools.
+- **Granted like any other agent's tools, and never more than reads.** The read packs are ordinary
+  grants, seeded once at the update: they show on the auditor's grant list and you can revoke one
+  there. Web fetch and web search are not granted (it reads untrusted mail beside every private
+  reader, so it gets no outbound channel unless you grant one). Whatever is granted, only read-only
+  packs are assembled into its run: a mistaken grant cannot give it a propose tool, a trigger, the
+  sandbox, a consult or its own past sessions. It is still not taskable or consultable.
+- **An audit never waits on an outage.** A read whose service is down fails the audit, and the item
+  stays with the operator, as with any other auditor error.
+- **The Decisions panel shows what the auditor checked**: one line per read, with its arguments,
+  under the verdict; a verdict that checked nothing says so. The same list is on the audit record
+  and on the `audit.verdict` event (`checks`).
+- **To know before applying:** an audit is now several model requests instead of one. An
+  operator-saved auditor charter keeps its own text; the check rule and the tool list are added in
+  code either way. Where the auditor is `active`, a concur it reaches after checking closes the
+  dismissal as before; set `CC_AUDITOR_MODE=shadow` first to watch its checks without that.
+
 ## 2026-12-02 — v2.142.1: the install demo passes when triage asks a question
 
 - **A demo run where triage asked the operator a question never finished.** The single-node

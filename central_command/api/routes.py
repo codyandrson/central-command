@@ -272,6 +272,17 @@ async def grant_pack(agent_id: str, body: GrantIn) -> dict:
         raise HTTPException(422, f"unknown capability pack {body.pack!r}")
     if await repo.get_agent(agent_id) is None:
         raise HTTPException(404, f"unknown agent {agent_id!r}")
+    if agent_id == "auditor":
+        # The auditor is part of the gate and runs with read-only packs only
+        # (DL-239): `packs.auditor_packs` would drop anything else at assembly,
+        # and a grant the agent can never use is a lie on its profile.
+        from central_command.runtime import packs as packs_mod
+
+        if not packs_mod.auditor_packs((body.pack,)):
+            why = packs_mod.AUDITOR_NEVER_PACKS.get(
+                body.pack, "it is not a read-only pack, and the auditor holds reads only"
+            )
+            raise HTTPException(422, f"the auditor cannot hold {body.pack!r}: {why}")
     try:
         await repo.grant_pack(agent_id, body.pack)
     except ValueError as e:

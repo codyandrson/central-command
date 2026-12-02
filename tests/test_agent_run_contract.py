@@ -58,12 +58,10 @@ NOT_AN_AGENT = {
 # none. The test asserts these are still deps-free AND still tool-free in
 # spirit: an agent with no toolset has no `RunContext.deps` reader.
 DEPS_EXEMPT = {
-    "gateway/auditor.py": (
-        "the dismissal auditor is a tier-2 agent with a structured verdict "
-        "output and no toolset at all — nothing in it can read deps"
-    ),
     "gateway/graph_auditor.py": (
-        "same shape as the dismissal auditor: a verdict-only agent with no tools"
+        "a tier-2 agent with a structured verdict output and no toolset at "
+        "all — nothing in it can read deps (the dismissal auditor held this "
+        "exemption too until DL-239 gave it read tools)"
     ),
     "runtime/context.py": (
         "`summarize`'s one-shot context summarizer — a bare Agent(model, "

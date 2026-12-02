@@ -4,10 +4,23 @@ The design rules honoured here:
 
 - **Independent re-derivation.** The auditor judges from the RAW stored email,
   never from the triage agent's summary — the agent's stated reason is shown
-  as a CLAIM to test, never as evidence, and a dismissal that rests on a fact
-  the mail does not contain is challenged (DL-231). It is given the same time
+  as a CLAIM to test, never as evidence (DL-231). It is given the same time
   context triage is (the reference day and the mail's age, one calculation).
   Evidence is a reference, not the agent's account.
+- **It checks a claim against the source, with read tools only** (DL-239, the
+  operator's ruling 2026-12-02). A dismissal that rests on a fact the mail
+  does not contain ("already tracked as a ticket", "they never wrote again")
+  is VERIFIED: the auditor is granted every read-only pack over the
+  deployment's own sources (ordinary grants, seeded once, revocable in the
+  cockpit; `packs.auditor_packs` drops anything that is not a pure read
+  whatever the rows say) and reads the ticket,
+  searches the mailbox or opens the page itself. It concurs on what the mail
+  shows plus what it read; a check that contradicts the claim, or one it could
+  not make, is a challenge naming the fact. It holds no propose tool, no
+  trigger and no credential it did not hold before: the tools are the same
+  reads every agent has. A read whose dependency is down fails the audit run,
+  which is the existing "auditor error → the human gate" path; an audit never
+  parks. The tool calls it made are kept on the audit record (`checks`).
 - **Shadow-first, graduated per action-class, revocable.** `CC_AUDITOR_ENABLED`
   (default false) turns it on in `shadow` mode: verdicts are recorded on the
   log and shown to the operator, but every gate stays exactly as it was.
@@ -26,7 +39,8 @@ The design rules honoured here:
 from __future__ import annotations
 
 from pydantic import BaseModel
-from pydantic_ai import Agent
+from pydantic_ai import Agent, UsageLimits
+from pydantic_ai.messages import ToolCallPart
 
 from central_command import events
 from central_command.config import settings
@@ -85,13 +99,83 @@ async def ensure_registered() -> None:
     await repo.upsert_agent(AGENT_ID, "Auditor", "", "audit no-action claims")
 
 
-def build_auditor(model, charter: str | None = None) -> Agent:
+def build_auditor(model, charter: str | None = None, packs=None) -> Agent:
+    """The auditor: a structured verdict, plus the read tools of its granted
+    packs (DL-239). `packs` are its grants (`None` = the default set); whatever
+    they name, only pure-read packs are assembled. The generated read-tools
+    section is appended in code, after the charter, so an operator-saved
+    charter cannot drop it."""
+    from central_command.runtime import context as _context
+    from central_command.runtime import packs as packs_mod
+    from central_command.runtime.deps import TriageDeps
+
+    if packs is None:
+        packs = packs_mod.AUDITOR_DEFAULT_PACKS
+    held = packs_mod.auditor_packs(packs)
     return Agent(
         model,
         name="auditor",
         output_type=AuditVerdict,
-        system_prompt=charter or render_v0(AUDITOR_CHARTER),
+        system_prompt=(charter or render_v0(AUDITOR_CHARTER))
+        + "\n\n"
+        + packs_mod.auditor_charter_section(held),
+        deps_type=TriageDeps,
+        toolsets=[packs_mod.toolset_for(held)],
+        capabilities=_context.capabilities(),
     )
+
+
+# How much of one tool call's arguments the audit record keeps, and how many
+# calls: the record is what the operator reads beside a verdict, not a
+# transcript.
+_CHECK_ARG_CHARS = 200
+_CHECKS_KEPT = 25
+
+
+def _checks(messages, held: frozenset[str]) -> list[dict]:
+    """The read-tool calls one audit run made, in order: what the auditor
+    looked at before it gave its verdict. Only calls to its read tools; the
+    structured-output call is not a check."""
+    out: list[dict] = []
+    for message in messages:
+        for part in getattr(message, "parts", []):
+            if not isinstance(part, ToolCallPart) or part.tool_name not in held:
+                continue
+            try:
+                args = part.args_as_dict()
+            except Exception:  # noqa: BLE001 — a malformed call is still a call the record names
+                args = {"_raw": str(part.args)}
+            out.append(
+                {
+                    "tool": part.tool_name,
+                    "args": {k: str(v)[:_CHECK_ARG_CHARS] for k, v in args.items()},
+                }
+            )
+    return out[:_CHECKS_KEPT]
+
+
+async def _run_audit(prompt: str, model=None, *, item_id: str | None = None):
+    """One audit run: the verdict and the checks it made. `item_id` is the mail
+    work item under audit, which the mail read tools default to; None for
+    every other class. No read parks (`park_reads` stays False): a down
+    dependency fails the run and the caller's handler returns the item to the
+    human gate."""
+    from central_command.runtime import packs as packs_mod
+    from central_command.runtime.deps import TriageDeps
+
+    await ensure_registered()
+    governed = await repo.current_charter(AGENT_ID)
+    granted = await packs_mod.auditor_granted_packs()
+    run = await build_auditor(
+        await _resolve_model(model),
+        charter=governed["content"] if governed else None,
+        packs=granted,
+    ).run(
+        prompt,
+        deps=TriageDeps(agent_id=AGENT_ID, item_id=item_id),
+        usage_limits=UsageLimits(request_limit=settings.run_request_limit),
+    )
+    return run.output, _checks(run.all_messages(), packs_mod.auditor_tool_names(granted))
 
 
 async def _resolve_model(model=None):
@@ -142,24 +226,32 @@ async def audit_prompt(
 ) -> str:
     """The auditor's input for one parked dismissal. The triage agent's reason
     is labelled as what it is — a CLAIM to test against the source, never
-    evidence (DL-231): the auditor had concurred on facts no mail contained and
-    no tool-less agent could check ("claim closed", "already tracked under a
-    ticket"), taken from that reason. The rule rides the input as well as the
-    built-in charter, so it holds under an operator-saved charter too."""
+    evidence (DL-231): the auditor had concurred on facts no mail contained
+    ("claim closed", "already tracked under a ticket"), taken from that reason.
+    Since DL-239 it checks such a fact with its read tools instead of
+    challenging on sight, and challenges when the check fails or cannot be
+    made. The rule rides the input as well as the built-in charter, so it
+    holds under an operator-saved charter too."""
     noun = kind_label.lower()
     return (
         f"{kind_label} (subject: {subject or '(none)'}):\n"
         f"---\n{email_text}\n---\n\n"
         f"{await time_context(item_id, kind_label)}\n\n"
         "THE TRIAGE AGENT'S CLAIM — its stated reason for dismissing, NOT a "
-        f"fact: nothing in it is verified, so test it against the {noun}:\n"
+        f"fact: nothing in it is verified, so test it against the {noun} and "
+        "the sources:\n"
         f'"{agent_rationale}"\n\n'
         f"Does 'no action needed' hold? Re-derive from the {noun} itself and "
-        "the time context. A concur must rest on what the "
-        f"{noun} shows. If the dismissal depends on a fact the {noun} does not "
-        "contain (that something is already closed, tracked, paid, decided or "
-        "handled elsewhere), you cannot verify it: challenge, and say in your "
-        "rationale which fact you could not verify."
+        "the time context. If the dismissal depends on a fact the "
+        f"{noun} does not contain (that something is already closed, tracked, "
+        "paid, decided or handled elsewhere, that a ticket exists or does not, "
+        "that a sender did or did not write again), CHECK it with your read "
+        "tools against the source itself: read the ticket, search the mailbox, "
+        "open the page. A concur must rest on what the "
+        f"{noun} shows plus what you read yourself. If a check contradicts the "
+        "claim, or you could not make it (no tool reaches the source, or the "
+        "read failed), challenge, and say in your rationale which fact you "
+        "could not verify or found to be wrong."
     )
 
 
@@ -192,12 +284,9 @@ async def audit_dismissal(
         prompt = await audit_prompt(
             item_id, subject, email_text, agent_rationale, kind_label=kind_label
         )
-        await ensure_registered()
-        governed = await repo.current_charter(AGENT_ID)
-        run = await build_auditor(
-            await _resolve_model(model), charter=governed["content"] if governed else None
-        ).run(prompt)
-        verdict = run.output
+        verdict, checks = await _run_audit(
+            prompt, model, item_id=item_id if kind_label == "EMAIL" else None
+        )
     except Exception as e:  # noqa: BLE001 — a down auditor degrades to the human gate
         await events.emit(
             "audit.error",
@@ -218,6 +307,8 @@ async def audit_dismissal(
         # An item the operator reopened is theirs: the auditor may opine but
         # never close it — a reopen note means "I want eyes on this".
         "operator_hold": not allow_auto_confirm,
+        # What the auditor read before the verdict (DL-239): tool and arguments.
+        "checks": checks,
     }
 
     # The verdict goes on the log BEFORE any state change it authorises (the
@@ -328,14 +419,12 @@ async def audit_bulk_dismissal(
             + "\n\nDoes 'no action needed' hold for this whole set? Re-derive "
             "from the emails themselves: are they genuinely no-action bulk "
             "mail, is the rationale supported by them, and is the query scoped "
-            "to that pattern rather than to mail nobody has looked at?"
+            "to that pattern rather than to mail nobody has looked at? You may "
+            "check with your read tools: run the pinned query yourself, open a "
+            "covered mail, or verify a fact the rationale states. Concur on "
+            "what the emails show plus what you read yourself."
         )
-        await ensure_registered()
-        governed = await repo.current_charter(AGENT_ID)
-        run = await build_auditor(
-            await _resolve_model(model), charter=governed["content"] if governed else None
-        ).run(prompt)
-        verdict = run.output
+        verdict, checks = await _run_audit(prompt, model)
     except Exception as e:  # noqa: BLE001 — a down auditor degrades to the human gate
         await events.emit(
             "audit.error",
@@ -359,6 +448,7 @@ async def audit_bulk_dismissal(
         "operator_hold": not allow_auto_confirm,
         "covered": len(covered),
         "sampled_message_ids": [r["message_id"] for r in sampled],
+        "checks": checks,
     }
     # Before the approval it authorises (the M8 ordering rule). This is also
     # the only place the verdict is stored: the proposal table has no column

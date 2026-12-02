@@ -16,7 +16,7 @@ import { BulkDismissDialog } from './BulkDismissDialog';
 import { agingLevel, ageOf, oldestAge, STALE_HOURS, type OldestAge } from './aging';
 import { ListDetailSplit } from '@/components/Splitter';
 import type {
-  ChainLink, DecidedBy, DecisionSelection, GraphKnown, GraphKnownEpisode, JiraIssueSnapshot, OperatorItem, ProposalAction, ProposalDetail, ProposalSummary, ShadowMark, WaitingFacts, WorkItem,
+  AuditRecord, ChainLink, DecidedBy, DecisionSelection, GraphKnown, GraphKnownEpisode, JiraIssueSnapshot, OperatorItem, ProposalAction, ProposalDetail, ProposalSummary, ShadowMark, WaitingFacts, WorkItem,
 } from './types';
 
 /* The panes used to call `useDecisions()` themselves, which meant three live
@@ -766,6 +766,25 @@ function refLabel(ref: unknown): string {
 }
 
 /* ── Shared detail bits ── */
+/** What the auditor read before its verdict: one line per read-tool call. An
+ *  audit that made none says so, because a concur with no check rests on the
+ *  mail alone. */
+function AuditChecks({ audit }: { audit: AuditRecord }) {
+  if (!audit.checks) return null;
+  if (audit.checks.length === 0) {
+    return <p className="mt-1 text-[0.72rem] text-muted-foreground">Checked: nothing beyond the source it was given.</p>;
+  }
+  return (
+    <ul className="mt-1 space-y-0.5 text-[0.72rem] text-muted-foreground">
+      {audit.checks.map((c, i) => (
+        <li key={i} className="font-mono break-all">
+          Checked: {c.tool}({Object.entries(c.args ?? {}).map(([k, v]) => `${k}=${v}`).join(', ')})
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function DetailHeading({ children }: { children: React.ReactNode }) {
   return (
     <h3 className="mb-1.5 mt-5 text-[0.667rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground first:mt-0">
@@ -1525,6 +1544,7 @@ function ProposalPane({
               Auditor ({detail.audit.verdict}s{detail.audit.operator_hold ? ' · operator hold' : ''})
             </DetailHeading>
             <p className="text-[0.8rem] leading-relaxed text-foreground/85">{detail.audit.rationale}</p>
+            <AuditChecks audit={detail.audit} />
           </>
         )}
 
@@ -1896,6 +1916,7 @@ function DismissalPane({ item, resolved, onDone, confirmDismissal, reopenDismiss
           <>
             <DetailHeading>Auditor ({audit.verdict}s{audit.operator_hold ? ' · operator hold' : ''})</DetailHeading>
             <p className="text-[0.8rem] leading-relaxed text-foreground/85">{audit.rationale}</p>
+            <AuditChecks audit={audit} />
           </>
         )}
 

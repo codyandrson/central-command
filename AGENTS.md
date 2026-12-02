@@ -238,7 +238,22 @@ with the operator, who decides.
   `deps=TriageDeps(...)`; resume paths pass a fresh one on purpose. The tools
   read it for the agent id, the session and the consult chain, so a run
   without it fails inside its first tool call. The agents that hold no tools
-  (the two auditors, the context summariser) take none.
+  (the graph auditor, the context summariser) take none.
+- **The dismissal auditor holds reads and nothing else, whatever its grants
+  say.** It checks a drafter's claim against the source itself (DL-239), so it
+  is GRANTED every pure-read pack over the deployment's own sources: ordinary
+  `agent_grant` rows, seeded once (`seed:auditor-read-packs`), revocable in
+  the cockpit. `packs.auditor_packs` then drops any granted pack that is not a
+  pure read, and the packs `AUDITOR_NEVER_PACKS` names, so a mistaken grant
+  cannot hand a part of the gate a propose tool or a trigger. The web packs are
+  not seeded (`AUDITOR_NOT_SEEDED_PACKS`: it reads untrusted mail beside every
+  private reader, so it gets no outbound channel unless the operator grants
+  one). Never give it `park_reads`: an audit whose read is down fails to the
+  human gate instead of waiting. A new read pack is added to
+  `AUDITOR_DEFAULT_PACKS` and the seed, or named with its reason;
+  `tests/test_auditor_reads.py` fails until one is done. Keep naming the
+  auditor as excluded in any seed that widens a pack to "agents holding a
+  grant".
 - **Every proposal takes one path too:**
   `runtime/proposals.park_proposal()` — it pauses the run at its deferred
   call, persists the proposal, AND emits `proposal.created`.

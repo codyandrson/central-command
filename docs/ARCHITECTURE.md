@@ -1279,16 +1279,32 @@ dismissal and graph classes are not capabilities and are outside the check. This
 adds to the rule that the auditor never graduates outward-facing writes and
 replaces nothing.
 
-**What the dismissal auditor is given (DL-002, DL-231).** The auditor holds no
-tools and judges from its input alone: the stored mail, a TIME CONTEXT block
-(today's date and the mail's age, written by `dispatcher.email_age_line`, the
-same function and clock seam that write triage's "[queue context]" line, with a
-line that the mail's own dates are in the past), and the triage agent's stated
-reason labelled as a CLAIM to test, not a fact (`auditor.audit_prompt`). A
-concur rests on what the mail shows; a dismissal that depends on a fact the mail
-does not contain is challenged, the rationale naming the fact, so it reaches the
-operator. The rule rides the input as well as the built-in charter, so an
-operator-saved charter does not drop it. The bulk-dismissal prompt is unchanged.
+**What the dismissal auditor is given (DL-002, DL-231, DL-239).** Its input is
+the stored mail, a TIME CONTEXT block (today's date and the mail's age, written
+by `dispatcher.email_age_line`, the same function and clock seam that write
+triage's "[queue context]" line, with a line that the mail's own dates are in
+the past), and the triage agent's stated reason labelled as a CLAIM to test, not
+a fact (`auditor.audit_prompt`). It also holds read tools and no other tool. It
+is GRANTED every pure-read pack over the deployment's own sources (Jira,
+Confluence, the forge, mail, calendar, the graph, the catalog, the record, team
+activity, LOE, LiteLLM): ordinary `agent_grant` rows, seeded once by
+`schema.sql` (`seed:auditor-read-packs`, the list pinned equal to
+`packs.AUDITOR_DEFAULT_PACKS`), shown on its grant list and revocable there.
+Whatever the rows say, `packs.auditor_packs` assembles only a granted pack with
+no gated capability whose every tool is a read, and never one
+`AUDITOR_NEVER_PACKS` names (`session-recall`, `consult`, `sandbox`). The web
+packs are not seeded (`AUDITOR_NOT_SEEDED_PACKS`: it reads untrusted mail beside
+every private reader, so it holds no outbound channel unless the operator grants
+one). It is still not taskable or consultable. A dismissal that depends on a fact the
+mail does not contain is CHECKED against the source (the ticket read, the
+mailbox searched); the auditor concurs on what the mail shows plus what it read,
+and challenges, naming the fact, when a check contradicts the claim or could not
+be made. A read whose dependency is down fails the audit run, which is the
+auditor-error path (`audit.error`, the item stays with the operator): an audit
+never parks. The tool calls it made are kept on the audit record and on
+`audit.verdict` as `checks` (tool and arguments). The rule rides the input and a
+generated read-tools section appended after the charter, so an operator-saved
+charter drops neither. The bulk-dismissal audit holds the same tools.
 
 Graduation is **configuration, never code**, one class at a time,
 on recorded agreement evidence (`gateway/auditor.py`,

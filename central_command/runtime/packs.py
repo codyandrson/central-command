@@ -2601,8 +2601,9 @@ DEFAULT_PACKS: dict[str, tuple[str, ...]] = {
     # else: its PROJECT runs drop the pack (api/orchestration._build_agent) so
     # the one path to creating work there stays assign_work after an approved
     # plan, while its chat lane — which has no assign_work — uses create_task
-    # (converse._conversational_packs). The auditor holds no packs at all
-    # (output_type=AuditVerdict, no toolsets). Both are recorded as
+    # (converse._conversational_packs). The auditor holds read packs only
+    # (DL-239; its entry is below, and `auditor_packs` filters whatever is
+    # granted down to pure reads). Both are recorded as
     # `deviations` on the agent row — see schema.sql.
     #
     # `consult` added 2026-09-10: in CHAT the orchestrator has no assign_work
@@ -2969,6 +2970,126 @@ def has_advisory_deferral(pack_names) -> bool:
         for pack in _packs(pack_names)
         for t in _offered(pack)[0]
     )
+
+
+# The dismissal auditor's reads (DL-239, the operator's rulings 2026-12-02). The
+# auditor verifies a drafter's claims against the sources themselves, so it is
+# GRANTED every pure-read pack over the deployment's own sources: ordinary
+# `agent_grant` rows, seeded once by `schema.sql` (`seed:auditor-read-packs`),
+# listed in the cockpit and revocable there like any other agent's.
+#
+# What a grant can never give it, whatever the rows say, is anything but a
+# read: `auditor_packs` keeps only a granted pack with no gated capability
+# whose every tool is a read, and never one named below. The auditor is part
+# of the gate; a mistaken grant must not hand it a propose tool or a trigger.
+# Its default set is its own constant, not a `DEFAULT_PACKS` row: that table is
+# the founding agents that take work, and every propose-pack widening reads it.
+# `schema.sql` seeds the same list once; a test pins the two equal.
+AUDITOR_DEFAULT_PACKS: tuple[str, ...] = (
+    "jira-read",
+    "forge-read",
+    "confluence-read",
+    "graph-read",
+    "catalog-read",
+    "record-read",
+    "activity-read",
+    "calendar-read",
+    "loe-read",
+    "mail-read",
+    "litellm-read",
+)
+
+AUDITOR_NEVER_PACKS: dict[str, str] = {
+    "session-recall": (
+        "its own past sessions are not source material: the auditor re-derives "
+        "each decision and must not anchor on an earlier verdict (DL-214)"
+    ),
+    "consult": (
+        "an answer from another agent is that agent's account, not a source; "
+        "the auditor reads the record itself (gate independence)"
+    ),
+    "sandbox": "executes and writes inside a sandbox: not a read",
+}
+
+# Read packs the auditor is NOT granted by default, each with its reason. The
+# operator may grant one in the cockpit; no seed does.
+AUDITOR_NOT_SEEDED_PACKS: dict[str, str] = {
+    "web-read": (
+        "an outbound channel beside untrusted mail and private readers: a "
+        "fetched URL can carry data out, and no gate covers a read"
+    ),
+    "web-search": (
+        "an outbound channel beside untrusted mail and private readers: a "
+        "search query can carry data out, and no gate covers a read"
+    ),
+}
+
+
+def is_pure_read_pack(name: str) -> bool:
+    """A pack with no gated capability whose every tool is a read (a key of
+    `TOOL_DEPENDENCY`)."""
+    from central_command.contract.dependencies import TOOL_DEPENDENCY
+
+    pack = PACKS.get(name)
+    return (
+        pack is not None
+        and not pack.capabilities
+        and all(t in TOOL_DEPENDENCY for t in pack.tool_names)
+    )
+
+
+def auditor_packs(granted) -> tuple[str, ...]:
+    """The packs the auditor runs with: its grants, minus anything that is not
+    a pure read and anything `AUDITOR_NEVER_PACKS` names. Order kept."""
+    return tuple(
+        name for name in granted if is_pure_read_pack(name) and name not in AUDITOR_NEVER_PACKS
+    )
+
+
+async def auditor_granted_packs() -> tuple[str, ...]:
+    """The auditor's active grants from the DB; the default set only when it
+    has no grant rows at all (the `granted_packs` rule: every row revoked
+    means no tools, never the defaults back)."""
+    from central_command.db import repo
+
+    rows = await repo.list_grants("auditor")
+    if not rows:
+        return AUDITOR_DEFAULT_PACKS
+    return tuple(r["pack"] for r in rows if r["revoked_at"] is None)
+
+
+def auditor_tool_names(granted) -> frozenset[str]:
+    """The read tools those packs give ON THIS DEPLOYMENT (through `_offered`,
+    like every other agent-facing view)."""
+    return frozenset(t for pack in _packs(auditor_packs(granted)) for t in _offered(pack)[0])
+
+
+def auditor_charter_section(granted) -> str:
+    """The generated section of the auditor's system prompt: what it can read,
+    with each pack's own guidance. Generated from the grants for the reason
+    `charter_section` is: it cannot drift from the toolset. Not
+    `charter_section` itself, whose frame is about what an agent may PROPOSE;
+    the auditor proposes nothing."""
+    packs = [p for p in _packs(auditor_packs(granted)) if _offered(p)[0]]
+    if not packs:
+        return (
+            "YOUR READ TOOLS — GENERATED by the control plane. You hold none: "
+            "you cannot check anything outside the source you are given."
+        )
+    lines = [
+        (
+            "YOUR READ TOOLS — GENERATED by the control plane from your grants. "
+            "You hold read-only tools and no tool that changes anything. They "
+            "exist so you can check a claim against its source: read the ticket, "
+            "search the mailbox, open the page. Guidance below that mentions a "
+            "propose tool or a write is addressed to the agents that hold one; "
+            "you do not."
+        )
+    ]
+    for pack in packs:
+        lines.append("")
+        lines.append(pack.guidance or f"{pack.name}: {pack.description}")
+    return "\n".join(lines)
 
 
 def charter_section(pack_names) -> str:

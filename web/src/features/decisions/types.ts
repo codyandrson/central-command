@@ -225,6 +225,13 @@ export interface AuditRecord {
   mode?: string;
   auto_confirmed?: boolean;
   operator_hold?: boolean;
+  /** The read-tool calls the auditor made before its verdict, in order. */
+  checks?: AuditCheck[];
+}
+
+export interface AuditCheck {
+  tool: string;
+  args?: Record<string, string>;
 }
 
 /** Work-ledger row; dismissals arrive with payload included. */
