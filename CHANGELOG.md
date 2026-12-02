@@ -4,6 +4,18 @@ Public what-changed record for Central Command. One entry per release or
 notable landing, newest first. The development journal behind these entries
 (incidents, milestone write-ups) is a private instance document.
 
+## 2026-12-02 — v2.142.1: the install demo passes when triage asks a question
+
+- **A demo run where triage asked the operator a question never finished.** The single-node
+  install's `demo` phase counted only a parked proposal. Triage may ask instead of drafting (its
+  charter tells it to when it is unsure), and on that run the demo waited ten minutes and failed,
+  although the model had answered, the tools had run and the run had parked on the operator. A
+  parked question (`agent.asked` on the event log) now passes the phase without stopping: the
+  question waits in the cockpit, and the remaining rows say that approve-and-execute was not
+  exercised. A proposal that is waiting still takes the approval gate, and outranks an earlier
+  question. `demo_judge` names a question as a question instead of "parked its proposal".
+- No application change; `deploy/single/phases/demo.sh`, `steps.tsv` and the rendered checklist.
+
 ## 2026-12-02 — v2.142.0: chat attachments reach the agent; an install with no mail provider says so; the Windows test gate passes
 
 Four defects found while installing v2.141.2 on a Windows single-node testbed. None is specific to

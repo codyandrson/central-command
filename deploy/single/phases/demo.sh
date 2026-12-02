@@ -38,6 +38,29 @@ demo_awaiting() {
   local c; c="$(api_json "$(api_url)/api/dispatch" 'd.get("awaiting_human",0)')"
   [[ "$c" =~ ^[1-9] ]]
 }
+# True once an agent has parked a QUESTION for the operator (`agent.asked`).
+# Triage may ask instead of drafting — its charter tells it to when it is
+# unsure — and that stop proves the same loop short of approve-and-execute:
+# the model answered, the tools ran, the run parked on the operator. Counting
+# only a proposal made the demo wait ten minutes and FAIL on exactly that run
+# (2026-12-02 Windows testbed; the operator ruled a parked question a pass).
+demo_asked() {
+  local c; c="$(api_json "$(api_url)/api/events?kind=agent.asked&limit=1" 'len(d.get("events",[]))')"
+  [[ "$c" =~ ^[1-9] ]]
+}
+demo_parked() { demo_awaiting || demo_asked; }
+
+# The question ending: every remaining row passes, saying what was and was
+# not exercised. No gate — the question waits in the cockpit like any other,
+# and answering it is the operator's, in their own time.
+demo_passed_on_question() {
+  pass "demo-approve" "triage asked you a question instead of drafting a proposal — it waits in the cockpit at http://127.0.0.1:${CC_COCKPIT_PORT:-3080}; answer it whenever you like"
+  pass "demo-decided" "nothing to decide — the run parked on a question, which proves the model, the tools and the park"
+  pass "demo-executed" "not exercised — no proposal was drafted, so approve-and-execute was not run; the first proposal you approve in the cockpit exercises it"
+  note ""
+  note "The install is complete: triage ran against your model and stopped for you."
+  note "The approve-and-execute step was NOT exercised by this demo."
+}
 
 # The verdict on a demo step's RESPONSE BODY: prints `ok <message>` or
 # `fail <message>`. curl -f only says the API answered 200, and both routes
@@ -64,6 +87,8 @@ if not isinstance(d, dict):
 def run(r):
     """One dispatch result (routes.feed_email, dispatcher.process_claimed)."""
     if r.get("ok") is True:
+        if r.get("asked"):
+            return "ok", "triage ran and parked a question for you"
         if r.get("deferred"):
             return "ok", "triage ran and parked its proposal"
         if r.get("dismiss_pending"):
@@ -121,6 +146,12 @@ phase_demo() {
     return 0
   fi
 
+  # A proposal waiting outranks an earlier question: the gate below is for it.
+  if ! demo_awaiting && demo_asked; then
+    demo_passed_on_question
+    return 0
+  fi
+
   if ! demo_awaiting; then
     # Knowledge-only email: triage proposes a graph episode, which the
     # Executor performs for REAL against the local graph — no Jira needed.
@@ -166,14 +197,18 @@ phase_demo() {
     fi
 
     note "triage is thinking — a real model call; this commonly takes a few minutes"
-    if ! poll_until 600 10 demo_awaiting; then
+    if ! poll_until 600 10 demo_parked; then
       local failed; failed="$(api_json "$(api_url)/api/dispatch" '(d.get("ledger") or {}).get("FAILED",0)')"
       if [[ "$failed" =~ ^[1-9] ]]; then
         fail "demo-dispatch" "the triage run FAILED — read $STATE_DIR/uvicorn.log; recover with POST $(api_url)/api/work/<item_id>/requeue (never re-POST the email: a repeat Message-ID is a silent no-op)"
       else
-        fail "demo-dispatch" "no proposal parked within 10 minutes — read $STATE_DIR/uvicorn.log and $(api_url)/api/dispatch"
+        fail "demo-dispatch" "no proposal or question parked within 10 minutes — read $STATE_DIR/uvicorn.log and $(api_url)/api/dispatch"
       fi
       return 1
+    fi
+    if ! demo_awaiting && demo_asked; then
+      demo_passed_on_question
+      return 0
     fi
   fi
 
@@ -219,9 +254,11 @@ phase_demo() {
 # ── demo ────────────────────────────────────────────────────────────────────
 p_demo_fed() {
   demo_decided && return 0
-  demo_awaiting
+  demo_parked
 }
 
+# A parked question proves the loop as a decision does (demo_asked), and the
+# event stays on the log, so the rows stay done once the operator answers.
 p_demo_decided() {
-  demo_decided
+  demo_decided || demo_asked
 }

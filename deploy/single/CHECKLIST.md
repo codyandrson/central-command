@@ -219,7 +219,7 @@ the dry gate: it runs nine sections that change nothing (`./setup.sh check
 
 74. `demo/demo-feed`: Enrol the fixture email (a repeat Message-ID is a no-op by design).
 75. `demo/demo-dispatch`: Let the dispatcher claim it and run a real triage against your endpoint.
-76. **`demo/demo-approve` (gate — the run stops here): YOUR MOVE: open the cockpit's Decisions Inbox, read the proposal and its evidence, and decide.**
+76. **`demo/demo-approve` (gate — the run stops here): YOUR MOVE: open the cockpit's Decisions Inbox, read the proposal and its evidence, and decide. (A run where triage asks you a question instead passes without stopping: the question waits in the cockpit.)**
     Where: the cockpit, http://127.0.0.1:3080/ (port 3080 unless `.env` sets `CC_COCKPIT_PORT`).
 77. `demo/demo-decided`: Assert the decision reached the event log.
 78. `demo/demo-executed`: Assert the Executor performed the approved action and stamped provenance.

@@ -102,6 +102,13 @@ def _judge(kind: str, body: str) -> str:
         ),
         ("feed", '{"item_id":"wi_1","ok":true,"deferred":true}', "ok", "parked its proposal"),
         ("dispatch", '{"dispatched":true,"result":{"ok":true,"deferred":true}}', "ok", "parked"),
+        # ask_operator's park is `deferred` AND `asked`: a question, not a proposal.
+        (
+            "feed",
+            '{"item_id":"wi_1","ok":true,"deferred":true,"asked":true}',
+            "ok",
+            "parked a question",
+        ),
         # The fed email already ran (POST /api/emails runs it there and then):
         # nothing is left to claim, and its proposal is waiting.
         ("dispatch", '{"dispatched":false,"awaiting_human":1,"ledger":{}}', "ok", "already ran"),
@@ -119,7 +126,15 @@ _DEMO_STUBS = r"""
 load_env() { :; }
 api_up() { :; }
 api_url() { printf 'http://127.0.0.1:8080'; }
-api_json() { case "$2" in *awaiting_human*) printf '%s' "${AWAIT:-0}" ;; *) printf '0' ;; esac; }
+api_json() {
+  case "$1$2" in
+    *awaiting_human*) printf '%s' "${AWAIT:-0}" ;;
+    *agent.asked*)
+      # ASKED_FLAG: asked only once the feed has run (the stub curl touches it).
+      if [[ -n "${ASKED_FLAG:-}" && -e "$ASKED_FLAG" ]]; then printf '1'; else printf '%s' "${ASKED:-0}"; fi ;;
+    *) printf '0' ;;
+  esac
+}
 poll_until() { return 0; }
 is_tty() { return 1; }
 note() { printf '%s\n' "$*" >&2; }
@@ -128,7 +143,9 @@ fail() { printf 'FAIL %s: %s\n' "$1" "$2"; }
 useraction() { printf 'USERACTION %s: %s\n' "$1" "$2"; }
 curl() {
   case "$*" in
-    */api/emails*) cat >/dev/null; printf '%s' "$FEED_BODY" ;;
+    */api/emails*)
+      cat >/dev/null; [[ -n "${ASKED_FLAG:-}" ]] && : >"$ASKED_FLAG"
+      printf '%s' "$FEED_BODY" ;;
     */api/dispatch/step*) printf '%s' "$DISPATCH_BODY" ;;
   esac
 }
@@ -136,14 +153,28 @@ export -f curl
 """
 
 
-def _demo(feed: str, dispatch: str) -> subprocess.CompletedProcess:
+_DEMO_FUNCS = (
+    "demo_decided",
+    "demo_awaiting",
+    "demo_asked",
+    "demo_parked",
+    "demo_passed_on_question",
+    "demo_judge",
+    "demo_report",
+    "phase_demo",
+)
+
+
+def _demo(
+    feed: str, dispatch: str, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess:
     script = (
         _DEMO_STUBS
-        + _lift("demo_decided", "demo_awaiting", "demo_judge", "demo_report", "phase_demo")
+        + _lift(*_DEMO_FUNCS)
         + f"REPO_ROOT='{ROOT.as_posix()}'\nSTATE_DIR=/tmp/cc-state\n"
         + 'phase_demo; echo "rc=$?"'
     )
-    return _run(script, {"FEED_BODY": feed, "DISPATCH_BODY": dispatch})
+    return _run(script, {"FEED_BODY": feed, "DISPATCH_BODY": dispatch, **(env or {})})
 
 
 def test_a_failed_feed_run_is_a_fail_at_demo_feed_and_nothing_passes():
@@ -179,6 +210,52 @@ def test_a_run_that_parked_its_proposal_passes_and_stops_for_the_operator():
     assert not [ln for ln in lines if ln.startswith("FAIL")], r.stdout
     assert any(ln.startswith("USERACTION demo-approve:") for ln in lines)
     assert lines[-1] == "rc=3"
+
+
+def test_a_run_that_parked_a_question_passes_every_row_and_does_not_stop(tmp_path):
+    """Triage may ask instead of drafting; the operator ruled that a pass
+    (2026-12-02). No gate, no FAIL, and the lines say approve-and-execute was
+    not exercised. The question lands only after the feed, so this is the
+    path through the feed, the dispatch and the poll."""
+    r = _demo(
+        '{"item_id":"wi_1","ok":true,"deferred":true,"asked":true}',
+        '{"dispatched":true,"result":{"ok":true,"deferred":true,"asked":true}}',
+        {"ASKED_FLAG": (tmp_path / "asked").as_posix()},
+    )
+    lines = r.stdout.splitlines()
+    assert not [ln for ln in lines if ln.startswith(("FAIL", "USERACTION"))], r.stdout + r.stderr
+    assert any(ln.startswith("PASS demo-feed:") and "parked a question" in ln for ln in lines)
+    for row in ("demo-dispatch", "demo-approve", "demo-decided", "demo-executed"):
+        assert any(ln.startswith(f"PASS {row}:") for ln in lines), r.stdout
+    assert any(ln.startswith("PASS demo-executed: not exercised") for ln in lines), r.stdout
+    assert lines[-1] == "rc=0"
+
+
+def test_a_question_already_parked_passes_without_feeding_again():
+    r = _demo("should-not-be-read", "should-not-be-read", {"ASKED": "1"})
+    lines = r.stdout.splitlines()
+    assert not [ln for ln in lines if "demo-feed" in ln], r.stdout
+    assert any(ln.startswith("PASS demo-approve:") for ln in lines), r.stdout + r.stderr
+    assert lines[-1] == "rc=0"
+
+
+def test_a_waiting_proposal_outranks_an_earlier_question():
+    r = _demo("{}", "{}", {"ASKED": "1", "AWAIT": "1"})
+    lines = r.stdout.splitlines()
+    assert any(ln.startswith("USERACTION demo-approve:") for ln in lines), r.stdout + r.stderr
+    assert lines[-1] == "rc=3"
+
+
+def test_the_demo_probes_count_a_parked_question():
+    script = (
+        _DEMO_STUBS
+        + _lift("demo_decided", "demo_awaiting", "demo_asked", "demo_parked")
+        + _lift("p_demo_fed", "p_demo_decided")
+        + 'p_demo_fed; echo "fed=$?"; p_demo_decided; echo "decided=$?"'
+    )
+    assert _run(script, {"ASKED": "1"}).stdout.split() == ["fed=0", "decided=0"]
+    assert _run(script, {"AWAIT": "1"}).stdout.split() == ["fed=0", "decided=1"]
+    assert _run(script, {}).stdout.split() == ["fed=1", "decided=1"]
 
 
 # ── app/app-n8n-facades: no n8n, no façade URL ────────────────────────────

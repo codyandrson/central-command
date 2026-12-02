@@ -148,6 +148,6 @@ boot	boot-cockpit	run	app/cockpit	CC_COCKPIT_PORT,CC_API_PORT	cockpit.pid,system
 boot	boot-at-logon	run	boot/boot-api	-	cc-boot.cmd,boot-at-logon.sh	p_boot_at_logon	Register the logon entry that runs ./setup.sh — the resume command — after a reboot, retrying while the podman machine starts (Windows only).
 demo	demo-feed	run	boot/boot-api,verify/selfcheck	CC_API_PORT	-	p_demo_fed	Enrol the fixture email (a repeat Message-ID is a no-op by design).
 demo	demo-dispatch	run	demo/demo-feed	CC_API_PORT,CC_DEFAULT_MODEL	-	p_demo_fed	Let the dispatcher claim it and run a real triage against your endpoint.
-demo	demo-approve	gate	demo/demo-dispatch	CC_COCKPIT_PORT	-	p_demo_decided	YOUR MOVE: open the cockpit's Decisions Inbox, read the proposal and its evidence, and decide.
+demo	demo-approve	gate	demo/demo-dispatch	CC_COCKPIT_PORT	-	p_demo_decided	YOUR MOVE: open the cockpit's Decisions Inbox, read the proposal and its evidence, and decide. (A run where triage asks you a question instead passes without stopping: the question waits in the cockpit.)
 demo	demo-decided	run	demo/demo-approve	CC_API_PORT	-	p_demo_decided	Assert the decision reached the event log.
 demo	demo-executed	run	demo/demo-decided	CC_API_PORT	-	p_demo_decided	Assert the Executor performed the approved action and stamped provenance.
