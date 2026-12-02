@@ -23,12 +23,13 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tempfile
 import textwrap
 from pathlib import Path
 
 import pytest
 
-from tests.installer_source import installer_functions
+from tests.installer_source import installer_functions, write_lf
 from tests.test_single_driver_forks import bash
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,13 +62,19 @@ def _run(script: str, env: dict[str, str] | None = None) -> subprocess.Completed
         # function rather than an interpreter path that may hold a space.
         'py() { "$PYEXE" "$@"; }\nexport -f py\nPY=py\n'
     )
-    return subprocess.run(
-        [bash(), "-c", prelude + textwrap.dedent(script)],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        env={**os.environ, "PYEXE": sys.executable, **(env or {})},
-    )
+    # Through a file, not `bash -c`: under Git Bash the MSYS runtime re-globs an
+    # argument from a native parent that holds a `*` and drops its backslashes,
+    # which unbalanced the lifted phase_demo's quotes ("unexpected EOF while
+    # looking for matching `\"'", 2026-12-02 Windows testbed).
+    with tempfile.TemporaryDirectory() as tmp:
+        body = write_lf(Path(tmp) / "run.sh", prelude + textwrap.dedent(script))
+        return subprocess.run(
+            [bash(), body.as_posix()],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env={**os.environ, "PYEXE": sys.executable, **(env or {})},
+        )
 
 
 # ── demo_judge: the body is the verdict ────────────────────────────────────
