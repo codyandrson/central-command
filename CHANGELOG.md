@@ -4,6 +4,64 @@ Public what-changed record for Central Command. One entry per release or
 notable landing, newest first. The development journal behind these entries
 (incidents, milestone write-ups) is a private instance document.
 
+## 2026-12-02 — v2.142.0: chat attachments reach the agent; an install with no mail provider says so; the Windows test gate passes
+
+Four defects found while installing v2.141.2 on a Windows single-node testbed. None is specific to
+Windows except the last two.
+
+- **A file attached in the chat never reached the agent.** A file picked, pasted or dropped was
+  copied to the cockpit host's workspace and sent as a file reference, so the agent saw only a
+  path it could not open and answered that it could not read the attachment; the API's
+  attachment pipeline never received the file. This was in the cockpit on every platform, at
+  least since the first public commit. Browser uploads are now sent inline, so the gateway
+  extracts their text as for any attachment, and the paperclip picker offers every file type
+  instead of only images. Anything that would reach the agent as a bare path is refused in the
+  composer before the message is sent. Seen in a real browser: a `.txt` and a text PDF were
+  answered from their content, with `chat.attachment_delivered` recorded for each.
+- **A send the API refused lost the draft and showed no reason.** When the API refused a
+  message before any turn started (an image on a model that cannot read images, for example),
+  the cockpit had already posted the message, cleared the composer and shown an empty "System"
+  row. A refusal the API answers is now taken back: the message is removed from the chat, the
+  draft and the attached files stay in the composer, and the API's own reason is shown above
+  the input. A timeout or dropped connection still leaves a failed message, because the turn
+  may have started; its System row now says what went wrong.
+- **An install with no mail provider treated every mail read as an n8n outage.** On a
+  single-node install without n8n and without Exchange (the default `configure` answers) the
+  app still pointed at the n8n address it would have had and held the token every install
+  generates, so it believed a provider was configured. The demo's triage search read "nothing
+  listening" as n8n being down: the run parked and retried for ever, and the cockpit warned
+  that an item kept failing against a "healthy n8n". With n8n off, setup now leaves the two n8n
+  façade addresses empty (new row `app/app-n8n-facades`), which is how the app knows there is
+  no mail or calendar provider. A mail read then tells the agent that no mail provider is
+  configured, and the n8n and calendar probes have nothing to wait for. A provider that is
+  configured and unreachable still parks and retries exactly as before. An address that is
+  neither empty nor this profile's own is the operator's and is never touched.
+- **Two demo steps printed PASS on a failed answer.** `demo-feed` and `demo-dispatch` judged
+  only that the API replied. Both now read the answer and FAIL at the step, naming the error.
+- **Windows: `boot-at-logon` accepted any scheduled task named `cc-boot`.** A disabled task
+  left by an older install, pointing at another state directory, counted as registered. Setup
+  now reads the task and accepts it only if it is enabled and runs this install's own wrapper;
+  anything else under the name is replaced. Where setup lacks the rights to replace it, the row
+  fails with the task's details and the command that removes it, and adds no second logon
+  entry.
+- **Windows: the test gate passes again**, by hand (6284 passed, 285 skipped) and through
+  `./setup.sh test`. A Unix-only import no longer stops collection; tests that assumed Unix now
+  find Git Bash rather than WSL's bash, use Windows-safe paths, and read and write UTF-8 with LF
+  endings. One product fix: the run-mode check prints UTF-8 on every console (it runs with the
+  interpreter's isolated mode, which ignores the UTF-8 environment switch). A test that could
+  hang the whole Windows run now hands its database pool over cleanly.
+- **Tests that drive the installer no longer reach a LiteLLM running on the machine.** Two of
+  them sent their dummy keys to whatever answered on the default proxy port; both now point at
+  a port where nothing listens.
+- **`test_the_installed_dev_set_passes` skips when a provider extra is absent** from the
+  virtualenv instead of failing, as the rest of the suite does for an absent extra.
+- **Not changed, known.** After a reload, the operator's own message for a delivered attachment
+  shows the raw upload manifest and the extracted text. `./setup.sh demo` skips itself once any
+  proposal has been decided on the install, and it counts only a parked proposal as its
+  stopping point: a triage run that asks the operator a question instead does not satisfy it.
+  A configured n8n that is down, with a queued mail item waiting on it, still reads as "failing
+  against a healthy n8n", because a queued item's dependency is never probed.
+
 ## 2026-12-01 — v2.141.2: setup accepts a `cc-default` model on an Anthropic-style endpoint
 
 - **Why.** `register-models.py` held a filled-in `cc-default` row to its skeleton's `openai/`
