@@ -482,18 +482,26 @@ class Settings(BaseSettings):
     # mail into the Work Ledger; the dispatcher's valves then govern the pace.
     #   feed_enabled       -> autostart the poll loop with the API (default OFF)
     #   feed_poll_seconds  -> how often to list for new mail
-    #   feed_query         -> the Gmail search scoping WHAT is ingested — keep
-    #                         it narrow; this one knob decides ingest volume
+    #   feed_query         -> the Gmail search scoping WHAT is ingested — this
+    #                         one knob decides ingest volume. EVERY email is
+    #                         considered (the operator's ruling, 2026-12-02,
+    #                         DL-240): sent and received, every folder and
+    #                         label, spam and trash included. Drafts are left
+    #                         out: a draft is mail nobody sent or received yet,
+    #                         and it changes under edit. Gmail's `in:anywhere`
+    #                         is every place; Exchange lists every mail folder.
     feed_enabled: bool = False
     feed_poll_seconds: float = 60.0
-    feed_query: str = "in:inbox newer_than:1d"
+    feed_query: str = "in:anywhere -in:drafts newer_than:1d"
 
     # Backlog sweep (M13): windowed walk backwards through mailbox history,
     # enrolling refs only (content fetched at claim time). The cutoff is a
     # DATE, not a duration — a fixed, auditable line per deployment: mail older
     # than this is never processed. Empty = the sweep refuses to start.
     # Window = days per list query (bisected if over the provider's 2,500-ref cap).
-    backlog_query: str = "in:inbox"
+    # The query is every place but drafts, as the feed's (DL-240); a sweep is
+    # progress through ONE query, so changing it starts the sweep again.
+    backlog_query: str = "in:anywhere -in:drafts"
     backlog_window_days: int = 30
     backlog_cutoff_date: str = ""  # ISO date/datetime, e.g. "2026-04-20"
 

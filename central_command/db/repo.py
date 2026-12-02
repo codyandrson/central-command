@@ -2716,17 +2716,31 @@ _BUSY_ITEM = f"""(s.state in ('CLAIMED', 'FOLD_PENDING', 'DISMISS_PENDING')
                              or (s.state = 'FAILED'
                                  and not coalesce((s.payload ->> 'failure_ack')::boolean, false)))"""
 
+
+# The sender key relates two items only when NEITHER is mail the operator SENT
+# (DL-240): every sent mail's sender is the operator, so the key would
+# serialise all of it and, on a corporate domain, lock it against every
+# colleague's mail. Thread, subject and entity keys still relate a sent mail.
+# `a` and `b` are the two rows' aliases.
+def _same_sender(a: str, b: str) -> str:
+    return (
+        f"({a}.sender_key is not null and {a}.sender_key = {b}.sender_key"
+        f" and coalesce({a}.payload->>'direction', '') <> 'sent'"
+        f" and coalesce({b}.payload->>'direction', '') <> 'sent')"
+    )
+
+
 # The relatedness lock's shared predicate: `w` is claimable only if no other
-# item sharing a key with it — thread, normalized subject, sender family, or
-# one extracted ENTITY (`entity_keys`, the fourth key) — is busy as
-# `_BUSY_ITEM` defines it.
+# item sharing a key with it — thread, normalized subject, sender family (not
+# for sent mail), or one extracted ENTITY (`entity_keys`, the fourth key) — is
+# busy as `_BUSY_ITEM` defines it.
 _RELATED_BUSY = f"""
                   and not exists (
                       select 1 from work_item s
                       where s.id <> w.id
                         and ((s.thread_id is not null and s.thread_id = w.thread_id)
                              or (s.subject_key is not null and s.subject_key = w.subject_key)
-                             or (s.sender_key is not null and s.sender_key = w.sender_key)
+                             or {_same_sender("s", "w")}
                              or (s.entity_keys is not null and w.entity_keys is not null
                                  and s.entity_keys && w.entity_keys))
                         and {_BUSY_ITEM}
@@ -2934,7 +2948,7 @@ async def held_work_items(limit: int = 20) -> dict:
             f"""
             with busy as (
                 select s.id, s.subject, s.state, s.session_id, s.claimed_at,
-                       s.thread_id, s.subject_key, s.sender_key, s.entity_keys
+                       s.thread_id, s.subject_key, s.sender_key, s.entity_keys, s.payload
                 from work_item s
                 where {_BUSY_ITEM}
             ),
@@ -2947,7 +2961,7 @@ async def held_work_items(limit: int = 20) -> dict:
                  and (w.not_before is null or w.not_before <= now())
                  and ((b.thread_id is not null and b.thread_id = w.thread_id)
                       or (b.subject_key is not null and b.subject_key = w.subject_key)
-                      or (b.sender_key is not null and b.sender_key = w.sender_key)
+                      or {_same_sender("b", "w")}
                       or (b.entity_keys is not null and w.entity_keys is not null
                           and b.entity_keys && w.entity_keys))
             )
@@ -8628,6 +8642,8 @@ def _rule_where(criteria: dict, exceptions: dict, params: list) -> str:
     if exceptions:
         where += " and not " + _rule_predicate(exceptions, params)
     where += " and coalesce((w.payload->>'rule_exempt')::boolean, false) = false"
+    # A rule names a sender; a mail the operator SENT is never one (DL-240).
+    where += " and coalesce(w.payload->>'direction', '') <> 'sent'"
     return where
 
 

@@ -4,6 +4,45 @@ Public what-changed record for Central Command. One entry per release or
 notable landing, newest first. The development journal behind these entries
 (incidents, milestone write-ups) is a private instance document.
 
+## 2026-12-02 — v2.144.0: every email is considered, sent mail included
+
+- **The feed and the backlog sweep list every place but drafts** (DL-240). They listed the inbox
+  only, so the operator's sent mail, mail filed out of the inbox, spam and trash were never
+  considered. The defaults are now `CC_FEED_QUERY="in:anywhere -in:drafts newer_than:1d"` and
+  `CC_BACKLOG_QUERY="in:anywhere -in:drafts"`. Drafts are left out on purpose: nobody sent or
+  received them yet, and they change under edit. Standing mail rules still dismiss what they match.
+- **A work item knows which way the mail went.** Every provider record carries `labels`, `to` and
+  `cc` (Exchange: the folder the message is in and its recipients); the item stores them with a
+  `direction`, `sent` or `received`, and none when the provider gave no labels. The prompt shows
+  `To:` and `Cc:` lines.
+- **Sent mail is told as the operator's own.** Its age line says the operator SENT it and asks what
+  it closes or changes in tracked work, what it commits them to and what lasting fact it records,
+  and to dismiss it when it does none of those; the dismissal auditor reads the same line. A mail
+  in spam or the trash is said to sit there, as a fact and not a verdict. Received mail keeps its
+  sentence word for word. The built-in triage charter has a matching paragraph.
+- **Sent mail is not judged by its sender.** Every sent mail's sender is the operator, so the
+  relatedness lock no longer relates two items by sender when either was sent (thread, subject and
+  entities still relate them), no mail rule takes a sent mail, and the "earlier emails from this
+  sender were dismissed" note is not added to one.
+- **Each provider honours the query.** Gmail (REST and the n8n façade) passes it through. Gmail over
+  MCP searches by thread, so a thread's draft is dropped under `-in:drafts`, and each reference
+  carries the labels the search showed. Exchange lists every mail folder for `in:anywhere`, minus a
+  folder `-in:` names (a negation, no longer free text), once per message, and filters and sorts
+  Sent Items on the sent time; this path has not met a real Exchange server
+  (`scripts/exchange_smoke.py` now runs the default query and reads a sent item's dates).
+- **A sweep finished under the old query is not done for the new one.** The sweep walks one query;
+  when the configured one differs from the stored one, the next start walks again from the top, and
+  the cockpit's cursor and `/api/feed` read `done: false` with `query_changed` until then.
+- **To know before applying:** an install whose `.env` sets `CC_FEED_QUERY` or `CC_BACKLOG_QUERY`
+  keeps its own value until the operator changes it, and an `.env` made from an earlier
+  `.env.example` sets `CC_FEED_QUERY` to the old inbox query, so check it. The first backlog sweep
+  after the change re-lists the whole mailbox back to `CC_BACKLOG_CUTOFF_DATE` and enrols every
+  mail not yet known, sent mail, spam and trash included: expect the queue to grow. Mail enrolled
+  before this release has no direction and is told as received. An operator-saved triage charter
+  keeps its own text; the prompt carries the sent-mail wording either way, and the paragraph to
+  paste is the built-in charter's `MAIL THE OPERATOR SENT` paragraph (`runtime/agent.py`). The n8n
+  façade's workflow changed (it returns `labels`); the updater applies it as before.
+
 ## 2026-12-02 — v2.143.0: the dismissal auditor checks a claim against the source
 
 - **The auditor reads the sources a dismissal rests on, instead of challenging what it cannot

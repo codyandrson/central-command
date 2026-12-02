@@ -94,6 +94,13 @@ def test_matching_semantics():
     assert not mail_rules.matches(excepted, _item("a@akvis.com", "Your INVOICE", "b"))
 
     assert not mail_rules.matches(rule, _item("a@akvis.com", "s", "b", exempt=True))
+    # A rule names a sender; the sender of mail the operator SENT is the
+    # operator (DL-240). Received and unknown direction still match.
+    sent = _item("a@akvis.com", "s", "b")
+    sent["payload"]["direction"] = "sent"
+    assert not mail_rules.matches(rule, sent)
+    sent["payload"]["direction"] = "received"
+    assert mail_rules.matches(rule, sent)
     assert not mail_rules.matches(
         {**rule, "revoked_at": "2026-09-22"}, _item("a@akvis.com", "s", "b")
     )
@@ -127,7 +134,10 @@ _ROWS = [
     ("wi_mr_invoice", "billing@akvis.com", "Your AliveColors invoice", "pay", "UNPROCESSED"),
     ("wi_mr_other", "someone@example.com", "AliveColors review", "x", "UNPROCESSED"),
     ("wi_mr_claimed", "a@akvis.com", "AliveColors news", "x", "CLAIMED"),
+    # Mail the operator SENT never matches a rule (DL-240), in SQL as in Python.
+    ("wi_mr_sent", "Op <op@akvis.com>", "AliveColors reply", "x", "UNPROCESSED"),
 ]
+_SENT = {"wi_mr_sent"}
 _CRIT = {"from_domain": "akvis.com", "subject_contains": "AliveColors"}
 _EXC = {"subject_contains": "invoice"}
 
@@ -146,7 +156,11 @@ async def _seed():
         await repo.enroll_work_item(
             item_id,
             f"<{item_id}@test.example>",
-            {"from": from_, "text": f"From: {from_}\nSubject: {subject}\n\n{body}"},
+            {
+                "from": from_,
+                "text": f"From: {from_}\nSubject: {subject}\n\n{body}",
+                **({"direction": "sent", "labels": ["sent"]} if item_id in _SENT else {}),
+            },
             thread_id=f"<thread-{item_id}>",
             feed="backlog",
             source="fixture",

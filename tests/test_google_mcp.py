@@ -359,18 +359,26 @@ async def test_a_rate_limit_says_which_quota_and_what_was_spent(mcp):
     [
         ("in:inbox newer_than:1d", ["m1", "m3"]),
         ("IN:INBOX", ["m1", "m3"]),
-        ("-in:inbox newer_than:1d", ["m1", "m2", "m3"]),
-        ("{in:inbox in:sent}", ["m1", "m2", "m3"]),
-        ("in:inbox OR in:sent", ["m1", "m2", "m3"]),
-        ("newer_than:1d", ["m1", "m2", "m3"]),
+        # A negated place is a negation (DL-240): the inbox message is out.
+        ("-in:inbox newer_than:1d", ["m2", "m3", "m4"]),
+        ("{in:inbox in:sent}", ["m1", "m2", "m3", "m4"]),
+        ("in:inbox OR in:sent", ["m1", "m2", "m3", "m4"]),
+        ("newer_than:1d", ["m1", "m2", "m3", "m4"]),
+        # The feed's and the sweep's query since DL-240: every place but drafts.
+        ("in:anywhere -in:drafts newer_than:1d", ["m1", "m2", "m3"]),
+        ("in:anywhere -in:drafts", ["m1", "m2", "m3"]),
+        ("in:anywhere", ["m1", "m2", "m3", "m4"]),
+        ("in:sent", ["m2", "m3"]),
+        ("in:anywhere -in:drafts -in:sent", ["m1", "m3"]),
     ],
 )
 async def test_an_inbox_query_leaves_out_a_threads_messages_that_are_not_in_the_inbox(
     mcp, query, kept
 ):
     """Google searches by thread: the operator's own reply (SENT, no INBOX)
-    comes back with the thread and must not be enrolled by the inbox feed. A
-    message with no label list is kept (m3): never skip."""
+    comes back with the thread and must not be enrolled by an inbox query, and
+    a draft in the thread (m4) must not be enrolled by `-in:drafts`. A message
+    with no label list is kept (m3): never skip."""
     fake, _ = mcp
     fake.on(
         "search_threads",
@@ -379,11 +387,12 @@ async def test_an_inbox_query_leaves_out_a_threads_messages_that_are_not_in_the_
                 "threads": [
                     {
                         "id": "t1",
-                        "messageCount": 3,
+                        "messageCount": 4,
                         "messages": [
                             {"id": "m1", "threadId": "t1", "labelIds": ["INBOX", "UNREAD"]},
                             {"id": "m2", "threadId": "t1", "labelIds": ["SENT"]},
                             {"id": "m3", "threadId": "t1"},
+                            {"id": "m4", "threadId": "t1", "labelIds": ["DRAFT"]},
                         ],
                     }
                 ]
@@ -392,6 +401,40 @@ async def test_an_inbox_query_leaves_out_a_threads_messages_that_are_not_in_the_
     )
     refs = await email_facade.list_refs(query)
     assert [r["uuid"] for r in refs] == kept
+
+
+async def test_a_reference_carries_the_labels_the_search_showed(mcp):
+    """The message read may answer no label list, so the search's labels ride
+    the reference (DL-240): the ledger knows a sent mail with no further
+    request against the daily quota. No label list, no `labels` key."""
+    fake, _ = mcp
+    fake.on(
+        "search_threads",
+        ok(
+            {
+                "threads": [
+                    {
+                        "id": "t1",
+                        "messageCount": 2,
+                        "messages": [
+                            {
+                                "id": "m1",
+                                "threadId": "t1",
+                                "labelIds": ["SENT", "CATEGORY_UPDATES"],
+                            },
+                            {"id": "m2", "threadId": "t1"},
+                        ],
+                    }
+                ]
+            }
+        ),
+    )
+    refs = await email_facade.list_refs("in:anywhere -in:drafts")
+    assert refs == [
+        {"uuid": "m1", "conversation_id": "t1", "labels": ["sent", "category_updates"]},
+        {"uuid": "m2", "conversation_id": "t1"},
+    ]
+    assert len(fake.requests) == 1
 
 
 async def test_an_empty_object_is_zero_matches(mcp):
@@ -588,6 +631,9 @@ async def test_a_raw_message_normalises_exactly_as_the_rest_client_does(mcp, mon
     }
     assert len(fake.requests) == 1
     want = await _rest_message(monkeypatch, REST_FULL)
+    # The RAW answer carried no label list, so the record has none (absent,
+    # never guessed); the list's reference carries them (DL-240).
+    assert "labels" not in got and want.pop("labels") == ["inbox"]
     assert got == want
     assert got["list_unsubscribe_post"] == "List-Unsubscribe=One-Click"
     assert got["body_html"] == "<p>Statement € ready ~ café</p>"
@@ -677,8 +723,29 @@ async def test_raw_refused_for_attachments_falls_back_to_full_content(mcp):
             }
         ],
     }
-    # The record has the same keys the REST normaliser writes.
-    assert set(got) == set(google.normalize_message(REST_FULL))
+    # The record has the same keys the REST normaliser writes, but for the
+    # labels: this answer carried no label list (DL-240).
+    assert set(got) == set(google.normalize_message(REST_FULL)) - {"labels"}
+
+
+async def test_a_message_answer_with_a_label_list_gives_the_record_its_labels(mcp):
+    fake, _ = mcp
+    fake.on(
+        "get_message",
+        ok(
+            {
+                "id": REST_FULL["id"],
+                "threadId": REST_FULL["threadId"],
+                "internalDate": REST_FULL["internalDate"],
+                "snippet": REST_FULL["snippet"],
+                "labelIds": ["SENT", "DRAFT"],
+                "raw": gf.b64url(RAW_MIME),
+            }
+        ),
+    )
+    got = await email_facade.get_message(REST_FULL["id"])
+    assert got["labels"] == ["sent", "drafts"]
+    assert google_mcp.from_full_content({"id": "m1", "labelIds": ["SPAM"]})["labels"] == ["spam"]
 
 
 async def test_an_unknown_message_is_an_outage_as_the_rest_client_answers_it(mcp):

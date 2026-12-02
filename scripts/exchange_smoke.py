@@ -24,7 +24,8 @@ usefully diagnosed:
   2. TLS handshake with the endpoint, before any authentication
   3. NTLM accepted (one cheap authenticated call)
   4. the inbox resolves, with its total and unread counts
-  5. one `newer_than:1d` search through the real query translator (count only)
+  5. one search with the feed's default query through the real listing (count
+     only), and the newest Sent Items message's received and sent times
   6. one 7-day calendar window (count only)
   7. the server's product name and build number
   8. whether the newest inbox message exposes `InternetMessageId` and an
@@ -35,6 +36,7 @@ usefully diagnosed:
 
 from __future__ import annotations
 
+import asyncio
 import pathlib
 import socket
 import ssl
@@ -46,7 +48,7 @@ from urllib.parse import urlparse
 # editable install that points somewhere else (worktrees).
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
-from central_command.config import settings
+from central_command.config import Settings, settings
 from central_command.integrations import exchange
 from central_command.integrations import http as http_client
 
@@ -159,19 +161,39 @@ def check_inbox(account):
 
 
 def check_search(account) -> None:
-    """Through the REAL translator, so this proves the query path the feed uses
-    (`CC_FEED_QUERY` defaults to exactly this string), not a hand-written one."""
-    query = "in:inbox newer_than:1d"
+    """Through the REAL listing (`exchange.list_refs`), so this proves the query
+    path the feed uses with the feed's default query (every mail folder but
+    Drafts, DL-240), not a hand-written one. Then the one fact DL-240 could not
+    settle from the documentation: whether a Sent Items message carries a
+    received time, or only a sent one (the listing sorts and filters Sent
+    Items on the sent time either way)."""
+    query = Settings.model_fields["feed_query"].default
     try:
-        filters, aqs, folder_name = exchange.translate_query(query)
-        folder = exchange._resolve_folder(account, folder_name) if folder_name else account.inbox
-        if aqs:
-            rows = [i for i in folder.filter(aqs)[:200] if exchange._matches(i, filters)]
-        else:
-            rows = list((folder.filter(**filters) if filters else folder.all())[:200])
-        report(True, "search", f"{query!r} → {len(rows)} message(s) (filters {filters})")
+        refs = asyncio.run(exchange.list_refs(query))
+        folders = len(exchange._mail_folders(account, exchange.excluded_folders(query)))
+        report(
+            True, "search", f"{query!r} → {len(refs)} message(s) across {folders} mail folder(s)"
+        )
     except Exception as e:  # noqa: BLE001
         report(False, "search", f"{query!r}: {type(e).__name__}: {e}")
+    try:
+        newest = list(
+            account.sent.all()
+            .only("datetime_received", "datetime_sent")
+            .order_by("-datetime_sent")[:1]
+        )
+        if not newest:
+            report(None, "sent-dates", "Sent Items is empty — nothing to read")
+        else:
+            item = newest[0]
+            report(
+                True,
+                "sent-dates",
+                f"newest sent item: datetime_received={item.datetime_received!r}, "
+                f"datetime_sent={item.datetime_sent!r}",
+            )
+    except Exception as e:  # noqa: BLE001
+        report(False, "sent-dates", f"{type(e).__name__}: {e}")
 
 
 def check_calendar(account) -> None:

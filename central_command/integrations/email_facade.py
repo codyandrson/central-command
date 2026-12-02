@@ -172,7 +172,8 @@ def lists_whole_conversations() -> bool:
 
 
 async def list_refs(scope_query: str) -> list[dict]:
-    """References only ({uuid, conversation_id}) matching a Gmail search. On
+    """References only ({uuid, conversation_id}; Gmail over MCP adds the
+    `labels` its search showed, DL-240) matching a Gmail search. On
     Exchange the same query is translated to EWS filters plus AQS free text
     (`exchange.translate_query`) and each ref also carries `message_id`."""
     provider = _exchange()

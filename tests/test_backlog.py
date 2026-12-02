@@ -91,6 +91,80 @@ async def test_sweep_walks_backwards_and_persists_a_resumable_cursor(monkeypatch
     assert all(b1[1] > b2[1] for b1, b2 in itertools.pairwise(bounds))
 
 
+async def test_a_changed_backlog_query_starts_the_sweep_again_from_the_top(monkeypatch):
+    """DL-240 widened the backlog query from the inbox to every place. A sweep
+    that COMPLETED under the old query has swept nothing of the new one: it
+    must not report itself done, and the next start walks from the top with
+    the new query (a half-done sweep under the old query too). Re-listing known
+    mail is harmless: enrollment is idempotent on message id."""
+    monkeypatch.setattr(settings, "backlog_window_days", 2)
+    monkeypatch.setattr(settings, "backlog_cutoff_date", _cutoff_days_back(4))
+    monkeypatch.setattr(settings, "backlog_query", "in:inbox")
+    queries: list[str] = []
+
+    async def fake_list(scope_query):
+        queries.append(scope_query)
+        return [{"uuid": "swpq1", "conversation_id": "swpqthread"}]
+
+    monkeypatch.setattr(email_facade, "list_refs", fake_list)
+    s = _sweeper()
+    await s.start()
+    await s._task
+    done = await repo.get_feed_state("backlog_sweep")
+    assert done["done"] is True and done["query"] == "in:inbox"
+    assert all(q.startswith("in:inbox after:") for q in queries)
+
+    # The operator's configuration moves on.
+    monkeypatch.setattr(settings, "backlog_query", "in:anywhere -in:drafts")
+    view = feed.backlog_view(done)
+    assert view["done"] is False and view["query_changed"] is True
+    assert view["configured_query"] == "in:anywhere -in:drafts"
+    s2 = _sweeper()
+    s2.state = done
+    assert s2.status()["state"]["done"] is False
+    assert feed.backlog_view(None) is None
+
+    queries.clear()
+    s3 = _sweeper()
+    await s3.start()
+    await s3._task
+    again = await repo.get_feed_state("backlog_sweep")
+    assert again["query"] == "in:anywhere -in:drafts" and again["done"] is True
+    assert len(queries) == 2 and all(q.startswith("in:anywhere -in:drafts after:") for q in queries)
+    # Nothing enrolled twice: the one message was already known.
+    assert again["enrolled_total"] == 0
+    assert feed.backlog_view(again) == again
+
+
+async def test_a_half_done_sweep_under_an_old_query_does_not_keep_its_cursor(monkeypatch):
+    monkeypatch.setattr(settings, "backlog_window_days", 2)
+    monkeypatch.setattr(settings, "backlog_cutoff_date", _cutoff_days_back(4))
+    monkeypatch.setattr(settings, "backlog_query", "in:anywhere -in:drafts")
+    stale = {
+        "query": "in:inbox",
+        "before": 1,
+        "cutoff_date": settings.backlog_cutoff_date,
+        "horizon": 0,
+        "enrolled_total": 7,
+        "windows": 9,
+        "done": False,
+    }
+    await repo.set_feed_state("backlog_sweep", stale)
+    queries: list[str] = []
+
+    async def fake_list(scope_query):
+        queries.append(scope_query)
+        return []
+
+    monkeypatch.setattr(email_facade, "list_refs", fake_list)
+    s = _sweeper()
+    await s.start()
+    await s._task
+    state = await repo.get_feed_state("backlog_sweep")
+    assert state["query"] == "in:anywhere -in:drafts" and state["windows"] == 2
+    assert len(queries) == 2
+
+
 async def test_sweep_resumes_from_the_cursor_after_an_error(monkeypatch):
     monkeypatch.setattr(settings, "backlog_window_days", 2)
     monkeypatch.setattr(settings, "backlog_cutoff_date", _cutoff_days_back(8))

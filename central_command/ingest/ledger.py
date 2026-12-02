@@ -109,6 +109,10 @@ def agent_input(parsed: dict) -> str:
     lines = []
     if parsed.get("from"):
         lines.append(f"From: {parsed['from']}")
+    if parsed.get("to"):
+        lines.append(f"To: {parsed['to']}")
+    if parsed.get("cc"):
+        lines.append(f"Cc: {parsed['cc']}")
     if parsed.get("subject"):
         lines.append(f"Subject: {parsed['subject']}")
     if parsed.get("received_at"):
@@ -329,6 +333,30 @@ def provider_body(msg: dict) -> str:
     return mailtext.body_text(msg.get("body_html"), msg.get("body_text"), msg.get("snippet"))
 
 
+def mail_direction(labels: list[str] | None) -> str | None:
+    """`sent` for the operator's own outgoing mail — labelled `sent` and not
+    `inbox` (a mail to oneself is in both, and was received) — `received` for
+    any other labelled mail, None when the labels are unknown (DL-240)."""
+    if labels is None:
+        return None
+    return "sent" if "sent" in labels and "inbox" not in labels else "received"
+
+
+def _direction_fields(msg: dict, known: list[str] | None = None) -> dict:
+    """The payload's direction data from one provider record (DL-240): `to`,
+    `cc`, and — only when the labels are known, from the record or else from
+    the list's reference (`known`) — `labels` and `direction`. No labels, no
+    `direction` key: absent, never guessed."""
+    labels = msg.get("labels")
+    if not isinstance(labels, list):
+        labels = known if isinstance(known, list) else None
+    out: dict = {"to": (msg.get("to") or "").strip(), "cc": (msg.get("cc") or "").strip()}
+    if labels is not None:
+        out["labels"] = [str(x) for x in labels]
+        out["direction"] = mail_direction(out["labels"])
+    return out
+
+
 def _provider_parsed(msg: dict) -> dict:
     """A normalized façade message → the parsed dict the ledger/prompt paths use."""
     parsed = {
@@ -339,6 +367,8 @@ def _provider_parsed(msg: dict) -> dict:
         "thread_id": provider_thread_id(msg),
         "subject": (msg.get("subject") or "").strip() or None,
         "from": (msg.get("from") or "").strip() or None,
+        "to": (msg.get("to") or "").strip() or None,
+        "cc": (msg.get("cc") or "").strip() or None,
         "received_at": None,
         "body": provider_body(msg),
     }
@@ -359,7 +389,12 @@ async def enroll_provider_message(msg: dict) -> dict:
 
     parsed = _provider_parsed(msg)
     item_id = "wi_" + uuid.uuid4().hex[:12]
-    payload = {"text": agent_input(parsed), "from": parsed["from"], "provider_uuid": msg["uuid"]}
+    payload = {
+        "text": agent_input(parsed),
+        "from": parsed["from"],
+        "provider_uuid": msg["uuid"],
+        **_direction_fields(msg),
+    }
     if mail_attachments.pending(msg):
         # Read at claim time (`hydrate_attachments`), like a backlog body: the
         # poll enrolls, the dispatcher's valves pace the provider reads. The
@@ -395,10 +430,15 @@ async def enroll_provider_ref(ref: dict) -> dict:
     # has one (D4) — deriving it from the uuid on Exchange would mint a second
     # identity for a message the live feed already knows under its real one.
     message_id = ref_message_id(ref)
+    payload: dict = {"provider_uuid": ref["uuid"], "deferred_fetch": True}
+    if isinstance(ref.get("labels"), list):
+        # The list showed the labels (Gmail's MCP search): kept for hydration,
+        # whose message read may not carry them (DL-240).
+        payload["labels"] = ref["labels"]
     created = await repo.enroll_work_item(
         item_id,
         message_id,
-        {"provider_uuid": ref["uuid"], "deferred_fetch": True},
+        payload,
         thread_id=provider_thread_id(ref),
         feed="backlog",
         source=provider_source(),
@@ -426,6 +466,7 @@ async def hydrate_work_item(item: dict) -> None:
     parsed = _provider_parsed(msg)
     payload["text"] = agent_input(parsed)
     payload["from"] = parsed["from"]
+    payload.update(_direction_fields(msg, payload.get("labels")))
     payload.pop("deferred_fetch", None)
     from central_command.ingest import mail_attachments
 

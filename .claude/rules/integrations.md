@@ -261,8 +261,11 @@ Moved from the root instructions; loads when a matching file is read. How a rule
   means thread, subject, sender OR one shared `entity_keys` entry (the triage
   model's extraction at claim time, `ingest/entities.py`, stored as TEXT so a
   graph re-embed cannot clear it); a DOWN extractor releases the item on `llm`
-  like a DOWN embedder does, never runs it. Guarded by
-  `tests/test_relatedness_hold.py`.
+  like a DOWN embedder does, never runs it. The sender key never relates mail
+  the operator SENT (`payload.direction = 'sent'`, `repo._same_sender`, DL-240),
+  and no mail rule takes it: every sent mail's sender is the operator, so the key
+  would serialise all of it and, on a corporate domain, hold it against every
+  colleague's mail. Guarded by `tests/test_relatedness_hold.py`.
 - **Every email takes one path:** `dispatcher.process_claimed()`. Queued work
   arrives via `dispatch_once`, hand-fed work via `dispatch_item` — both claim
   from the ledger first. Don't add a route that calls `ingest_and_propose()`

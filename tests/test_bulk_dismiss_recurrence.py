@@ -108,3 +108,14 @@ async def test_stored_payload_text_is_unchanged():
     finally:
         await conn.close()
     assert stored == "body"
+
+
+async def test_context_line_absent_for_mail_the_operator_sent():
+    """DL-240: the sender of a sent mail is the operator; "N earlier emails from
+    this sender were dismissed" is not a fact about their own mail."""
+    for n in (1, 2, 3):
+        await _seed_processed_dismissal(n, _SENDER, "no")
+    item = {"payload": {"from": _SENDER, "text": "hello", "direction": "sent"}}
+    assert await dispatcher._with_recurrence_context("hello", item) == "hello"
+    item["payload"]["direction"] = "received"
+    assert "3 earlier emails" in await dispatcher._with_recurrence_context("hello", item)

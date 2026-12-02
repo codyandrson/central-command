@@ -1554,8 +1554,10 @@ operator sends it personally; no send tool of Google's is called anywhere.
   attachments: read as FULL_CONTENT, so no unsubscribe or DKIM facts), a
   client-chosen event id (DL-219's duplicate check is lost on this path), and
   the list is by thread, so it returns the siblings of a matching message
-  (bulk dismiss refuses a match it cannot pin; an inbox query leaves out what
-  is not in the inbox), and mail Google filters as suspicious is not listed
+  (bulk dismiss refuses a match it cannot pin; a message the query's `in:`
+  terms rule out is left out, so the feed's `-in:drafts` drops a thread's draft,
+  and each reference carries the labels the search showed, DL-240), and mail
+  Google filters as suspicious is not listed
   (logged at warning level; only a missing approval refuses the page). The list of gaps is
   DL-237. The one mail write this provider adds is `create_draft` (DL-238):
   `email_facade.draft` sends a `draft` payload that only `google_mcp` serves (the
@@ -1633,7 +1635,9 @@ operator sends it personally; no send tool of Google's is called anywhere.
   and unacknowledged — read from the tables (`repo._BUSY_ITEM`), never from
   the event log. Related is four keys (thread, subject, sender family, and the
   entities the triage model extracts at claim time into `work_item.entity_keys`,
-  `ingest/entities.py`) plus the semantic freeze. A refs-only stub gets its
+  `ingest/entities.py`) plus the semantic freeze. The sender family never
+  relates mail the operator SENT (`payload.direction = 'sent'`, DL-240): its
+  sender is always the operator, and standing mail rules skip it too. A refs-only stub gets its
   keys at hydration and the lock is asked again before anything costs; a DOWN
   extractor releases the item on `llm`. The hold is on the dispatch status
   (`held`) and in `dispatch.held` (DL-203; [`QUEUE.md`](QUEUE.md) "What holds

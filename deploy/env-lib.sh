@@ -222,7 +222,7 @@ cc_set_kv_if_unset() { # cc_set_kv_if_unset <file> <key> <value>
 
 # ── the answer file is SOURCED, so it has to be sourceable ──────────────────
 # `set -a; . .env` is how every deploy script reads it, and an unquoted value
-# containing a space is a COMMAND: `CC_FEED_QUERY=in:inbox newer_than:1d` runs
+# containing a space is a COMMAND: `CC_FEED_QUERY=in:anywhere newer_than:1d` runs
 # `newer_than:1d` and leaves the variable unset. Harmless-looking under
 # `set -uo pipefail` (setup.sh), fatal under `set -euo pipefail`
 # (make-secrets.sh, verify.sh, the build scripts) — so it is checked ONCE,

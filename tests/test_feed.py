@@ -87,6 +87,55 @@ async def test_enrollment_is_idempotent_and_thread_aware():
 
 
 @needs_pg
+async def test_poll_stores_direction_from_the_record_or_else_the_listed_reference(monkeypatch):
+    """DL-240: every place is listed, sent mail included. The record's labels
+    decide the direction; when the read carries none (Gmail's MCP message
+    read) the labels the list showed on the reference serve; none anywhere
+    means no `direction` key."""
+
+    async def fake_list(scope_query):
+        return [
+            {"uuid": "feedtest101", "conversation_id": "t101"},
+            {"uuid": "feedtest102", "conversation_id": "t102", "labels": ["sent"]},
+            {"uuid": "feedtest103", "conversation_id": "t103"},
+        ]
+
+    records = {
+        "feedtest101": {**MSG, "uuid": "feedtest101", "to": "a@example.com", "labels": ["inbox"]},
+        "feedtest102": {**MSG, "uuid": "feedtest102", "to": "jane.doe@example.com"},
+        "feedtest103": {**MSG, "uuid": "feedtest103"},
+    }
+
+    async def fake_get(uuid):
+        return records[uuid]
+
+    monkeypatch.setattr(email_facade, "list_refs", fake_list)
+    monkeypatch.setattr(email_facade, "get_message", fake_get)
+    assert (await feed.poll_once())["enrolled"] == 3
+
+    async def payload(uuid):
+        conn = await repo._conn()
+        try:
+            raw = await conn.fetchval(
+                "select payload from work_item where message_id = $1",
+                ledger.provider_message_id(uuid),
+            )
+        finally:
+            await conn.close()
+        import json
+
+        return json.loads(raw) if isinstance(raw, str) else raw
+
+    received = await payload("feedtest101")
+    assert (received["direction"], received["labels"]) == ("received", ["inbox"])
+    assert received["to"] == "a@example.com" and "To: a@example.com" in received["text"]
+    sent = await payload("feedtest102")
+    assert (sent["direction"], sent["labels"]) == ("sent", ["sent"])
+    unknown = await payload("feedtest103")
+    assert "direction" not in unknown and "labels" not in unknown
+
+
+@needs_pg
 async def test_poll_skips_known_mail_without_refetching(monkeypatch):
     fetched = []
 

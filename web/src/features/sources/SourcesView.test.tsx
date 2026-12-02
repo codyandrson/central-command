@@ -13,7 +13,7 @@ const SOURCES = {
     {
       id: 'email-feed', kind: 'email', name: 'Email feed (Gmail via n8n façade)',
       read_only: true, enabled: true,
-      config: { query: 'in:inbox newer_than:1d', poll_seconds: 60, backlog_query: 'in:inbox', backlog_window_days: 30 },
+      config: { query: 'in:anywhere -in:drafts newer_than:1d', poll_seconds: 60, backlog_query: 'in:anywhere -in:drafts', backlog_window_days: 30 },
       cursor: null, last_polled_at: null, overview: null,
       feed_overview: { enrolled: 17, processed: 10, pending: 5, failed: 2 },
     },

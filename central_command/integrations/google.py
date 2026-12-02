@@ -631,8 +631,24 @@ def _iso_from_header(value: str) -> str | None:
     return _iso(dt if dt.tzinfo else dt.replace(tzinfo=UTC))
 
 
+# Gmail's label ids → the provider-neutral names a work item stores (DL-240):
+# system labels lower-cased (`INBOX` → `inbox`, `SENT` → `sent`, `SPAM`,
+# `TRASH`), `DRAFT` → `drafts` (Exchange's folder word), and any other label as
+# Gmail gives it, lower-cased. The workflow's `gmailLabels()` is the twin.
+_LABEL_NAMES = {"DRAFT": "drafts"}
+
+
+def mail_labels(label_ids) -> list[str] | None:
+    """A message's `labelIds` as lowercase names, or None when the answer
+    carried no label list: absent, never guessed."""
+    if not isinstance(label_ids, list):
+        return None
+    return [_LABEL_NAMES.get(x, x.lower()) for x in label_ids if isinstance(x, str)]
+
+
 def normalize_message(msg) -> dict:
-    """`normalizeOne()` of `Normalize response`: raw Gmail → the canonical record."""
+    """`normalizeOne()` of `Normalize response`: raw Gmail → the canonical record.
+    `labels` is written only when the message carries `labelIds`."""
     acc = {"body_text": "", "body_html": "", "attachments": [], "body_truncated": False}
     payload = _get(msg, "payload")
     hdr = _header_map(payload)
@@ -669,6 +685,9 @@ def normalize_message(msg) -> dict:
         "has_attachments": len(acc["attachments"]) > 0,
         "attachments": acc["attachments"],
     }
+    labels = mail_labels(_get(msg, "labelIds"))
+    if labels is not None:
+        out["labels"] = labels
     # JSON.stringify drops a key whose value is undefined.
     return {k: v for k, v in out.items() if not (k in ("uuid", "conversation_id") and v is None)}
 

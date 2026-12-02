@@ -226,6 +226,18 @@ async def test_an_out_of_alphabet_id_is_dropped_and_all_dropped_is_a_failure(mon
     assert e.value.status_code == 503 and "dropped ALL 1 entries" in str(e.value)
 
 
+def test_a_message_record_carries_its_labels_by_name_and_none_without_a_list():
+    """DL-240: the ledger reads direction from `labels`. Gmail's system ids
+    lower-cased, DRAFT as `drafts`, a user label as Gmail gives it; no label
+    list in the answer means no `labels` key (absent, never guessed). The
+    workflow's `gmailLabels()` is the twin (the parity suite runs both)."""
+    rec = google.normalize_message(
+        {"id": "m1", "threadId": "t1", "labelIds": ["SENT", "DRAFT", "Label_7", "INBOX"]}
+    )
+    assert rec["labels"] == ["sent", "drafts", "label_7", "inbox"]
+    assert "labels" not in google.normalize_message({"id": "m1", "threadId": "t1"})
+
+
 async def test_an_empty_query_is_refused_before_any_request(monkeypatch, native):
     fake = _wire(monkeypatch, FakeGoogle())
     with pytest.raises(email_facade.EmailFacadeError) as e:

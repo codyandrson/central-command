@@ -53,9 +53,9 @@ def offline(monkeypatch):
 def stub(monkeypatch):
     """A filesystem source, an email ledger census, and the mail-poll schedule."""
     monkeypatch.setattr(settings, "feed_enabled", True)
-    monkeypatch.setattr(settings, "feed_query", "in:inbox newer_than:1d")
+    monkeypatch.setattr(settings, "feed_query", "in:anywhere -in:drafts newer_than:1d")
     monkeypatch.setattr(settings, "feed_poll_seconds", 60.0)
-    monkeypatch.setattr(settings, "backlog_query", "in:inbox")
+    monkeypatch.setattr(settings, "backlog_query", "in:anywhere -in:drafts")
     monkeypatch.setattr(settings, "backlog_window_days", 30)
     monkeypatch.setattr(
         repo,
@@ -131,9 +131,9 @@ async def test_sources_list_carries_every_key_the_panel_reads(stub):
     assert email["id"] == "email-feed" and email["kind"] == "email"
     assert email["read_only"] is True and email["enabled"] is True
     assert email["config"] == {
-        "query": "in:inbox newer_than:1d",
+        "query": "in:anywhere -in:drafts newer_than:1d",
         "poll_seconds": 60.0,
-        "backlog_query": "in:inbox",
+        "backlog_query": "in:anywhere -in:drafts",
         "backlog_window_days": 30,
     }
     assert email["cursor"] == {"cursor": "2026-08-01"}
@@ -159,6 +159,25 @@ async def test_sources_list_carries_every_key_the_panel_reads(stub):
         "locations",
         "missing",
         "unenrolled",
+    }
+
+
+async def test_a_sweep_done_under_an_older_backlog_query_is_not_shown_done(monkeypatch, stub):
+    """DL-240: the cursor is progress through ONE query. A sweep completed
+    under the inbox-only query has swept nothing of the configured one, and
+    the panel's cursor table must not read "done"."""
+    monkeypatch.setattr(
+        repo,
+        "get_feed_state",
+        lambda key: _async({"query": "in:inbox", "done": True, "windows": 4}),
+    )
+    email = (await routes.list_sources())["sources"][0]
+    assert email["cursor"] == {
+        "query": "in:inbox",
+        "done": False,
+        "windows": 4,
+        "query_changed": True,
+        "configured_query": "in:anywhere -in:drafts",
     }
 
 

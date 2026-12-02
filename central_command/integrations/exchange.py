@@ -64,6 +64,7 @@ import re
 import shlex
 import threading
 from datetime import UTC, datetime, timedelta
+from email.utils import formataddr
 
 from central_command.config import settings
 from central_command.integrations import http as http_client
@@ -97,6 +98,25 @@ DISTINGUISHED_FOLDERS = {
     "sent": "sent",
     "archive": "archive_msg_folder_root",
 }
+
+# The label a message's folder gives it (DL-240), keyed by the `Account`
+# attribute DISTINGUISHED_FOLDERS resolves to: the provider-neutral names the
+# ledger reads direction from, the same words Gmail's labels become
+# (`google.mail_labels`). A message in any other folder is labelled with that
+# folder's display name, lower-cased.
+FOLDER_LABELS = {
+    "inbox": "inbox",
+    "sent": "sent",
+    "junk": "spam",
+    "trash": "trash",
+    "drafts": "drafts",
+}
+
+# `in:anywhere` (Gmail's word for every place, spam and trash included) lists
+# every MAIL folder under the message folder root: a folder whose class is
+# `IPF.Note` or a subclass of it. Calendar, contacts and tasks are not mail.
+ANYWHERE = "anywhere"
+_MAIL_CLASS = "IPF.Note"
 
 _lock = threading.Lock()
 _account = None
@@ -267,13 +287,15 @@ async def _thread(fn, *args, **kwargs):
 # `mail_search`, `propose_bulk_dismiss`, the backlog sweep and the feed all pass
 # ONE query string to `list_refs`. On Gmail it is Gmail syntax; here the tokens
 # agents are taught are translated and any remaining free text goes to EWS as an
-# AQS `QueryString`. The default feed query `in:inbox newer_than:1d` therefore
-# works unchanged, and the backlog sweeper's `after:<epoch> before:<epoch>`
-# does too.
+# AQS `QueryString`. The default feed query `in:anywhere -in:drafts
+# newer_than:1d` therefore works unchanged (every mail folder but Drafts, DL-240),
+# and the backlog sweeper's `after:<epoch> before:<epoch>` does too.
 
 _TOKEN = re.compile(
     r"^(from|to|subject|after|before|newer_than|older_than|in):(.*)$", re.IGNORECASE
 )
+# A negated place, `-in:drafts`: a folder to leave out, never free text.
+_NOT_IN = re.compile(r"^-in:(.+)$", re.IGNORECASE)
 
 
 def _as_datetime(value: str, *, end_of_day: bool = False) -> datetime:
@@ -295,20 +317,41 @@ def _as_datetime(value: str, *, end_of_day: bool = False) -> datetime:
     return day + timedelta(days=1) if end_of_day else day
 
 
+def _query_words(query: str) -> list[str]:
+    try:
+        return shlex.split(query or "", posix=True)
+    except ValueError:
+        # An unbalanced quote is a model typo, not a reason to fail the search.
+        return (query or "").split()
+
+
+def excluded_folders(query: str) -> list[str]:
+    """The folders a query's `-in:<name>` terms leave out, as written."""
+    out = []
+    for word in _query_words(query):
+        match = _NOT_IN.match(word)
+        if match and match.group(1).strip():
+            out.append(match.group(1).strip())
+    return out
+
+
 def translate_query(query: str) -> tuple[dict, str | None, str | None]:
     """`(filters, aqs, folder)` for one Gmail-shaped query.
 
     * `filters` — kwargs for exchangelib's Django-like `QuerySet.filter`.
     * `aqs` — the leftover free text, handed to EWS as an AQS `QueryString`,
       or None when there is none.
-    * `folder` — what `in:` named, or None for the inbox.
+    * `folder` — what `in:` named (`anywhere` for every mail folder), or None
+      for the inbox. A negated `-in:<folder>` is not free text: it is read by
+      `excluded_folders`, and `list_refs` leaves that folder out.
 
     A pure function, so the whole dialect is testable without a mailbox.
 
     The tokens: `from:`, `to:`, `subject:`, `after:`/`before:` (YYYY/MM/DD or
-    epoch seconds), `newer_than:Nd` / `older_than:Nd`, `in:<folder>`. Anything
-    else — including Gmail's `-` negation, which EWS's restriction language
-    cannot express through this seam — is free text. That is deliberate: a
+    epoch seconds), `newer_than:Nd` / `older_than:Nd`, `in:<folder>`,
+    `-in:<folder>`. Anything else — including Gmail's `-` negation of any
+    other token, which EWS's restriction language cannot express through this
+    seam — is free text. That is deliberate: a
     token silently DROPPED would widen the set a bulk dismissal pins, while a
     token that becomes a search term narrows it, and narrowing is the safe
     direction.
@@ -324,13 +367,9 @@ def translate_query(query: str) -> tuple[dict, str | None, str | None]:
     folder: str | None = None
     now = datetime.now(UTC)
 
-    try:
-        words = shlex.split(query or "", posix=True)
-    except ValueError:
-        # An unbalanced quote is a model typo, not a reason to fail the search.
-        words = (query or "").split()
-
-    for word in words:
+    for word in _query_words(query):
+        if _NOT_IN.match(word):
+            continue  # `excluded_folders` reads it
         match = _TOKEN.match(word)
         if not match:
             if word.strip():
@@ -370,6 +409,9 @@ def _matches(item, filters: dict) -> bool:
     for key, want in filters.items():
         field, _, lookup = key.partition("__")
         got = getattr(item, field, None)
+        if field == "datetime_received" and got is None:
+            # A sent item may carry no reliable received time (DL-240).
+            got = getattr(item, "datetime_sent", None)
         if field == "sender":
             got = getattr(got, "email_address", None) or ""
             if want.lower() not in got.lower():
@@ -431,6 +473,44 @@ def _resolve_folder(acct, name: str):
         f"no folder named {wanted!r} in this mailbox — "
         f"mail_list_folders shows what exists ({', '.join(sorted(available)[:25]) or 'none'})"
     )
+
+
+def _folder_key(folder) -> object:
+    """A folder's identity across two lookups: `acct.drafts` and the Drafts
+    folder a walk yields are different objects for one folder."""
+    return getattr(folder, "id", None) or getattr(folder, "absolute", None) or id(folder)
+
+
+def _is_mail_folder(folder) -> bool:
+    cls = getattr(folder, "folder_class", None) or ""
+    return cls == _MAIL_CLASS or cls.startswith(_MAIL_CLASS + ".")
+
+
+def _mail_folders(acct, excluded: list[str]) -> list:
+    """Every mail folder under the message folder root, minus the folders the
+    query's `-in:` terms name (each resolved like any `in:` name, so a name
+    that does not exist is refused, never ignored)."""
+    skip = {_folder_key(_resolve_folder(acct, name)) for name in excluded}
+    return [
+        f for f in acct.msg_folder_root.walk() if _is_mail_folder(f) and _folder_key(f) not in skip
+    ]
+
+
+def _labels(acct, item) -> list[str] | None:
+    """The label the folder holding `item` gives it (`FOLDER_LABELS`, else the
+    folder's own name, lower-cased), or None when the item names no parent
+    folder or no folder matches it: absent, never guessed."""
+    parent = getattr(getattr(item, "parent_folder_id", None), "id", None)
+    if not parent:
+        return None
+    for attr, label in FOLDER_LABELS.items():
+        if getattr(getattr(acct, attr, None), "id", None) == parent:
+            return [label]
+    for folder in acct.msg_folder_root.walk():
+        if getattr(folder, "id", None) == parent:
+            name = (getattr(folder, "name", "") or "").strip().lower()
+            return [name] if name else None
+    return None
 
 
 async def list_folders() -> list[dict]:
@@ -661,7 +741,17 @@ def _attachments(item) -> list[dict]:
     return out
 
 
-def _record(item) -> dict:
+def _addresses(mailboxes) -> str:
+    """`to_recipients`/`cc_recipients` as a header-style address list, the
+    shape the Gmail record's `to` and `cc` have."""
+    return ", ".join(
+        formataddr((getattr(m, "name", "") or "", getattr(m, "email_address", "") or ""))
+        for m in (mailboxes or [])
+        if getattr(m, "email_address", None)
+    )
+
+
+def _record(item, acct=None) -> dict:
     """One EWS `Message` → the SAME normalised record the Gmail façade returns.
 
     THE ID RULE (D4): `uuid` is the EWS `ItemId` — the fetch/move handle, which
@@ -669,6 +759,9 @@ def _record(item) -> dict:
     `InternetMessageId`, which does not. exchangelib spells the latter
     `Message.message_id` (`message:InternetMessageId`, items/message.py line
     40); the ledger keys enrollment on it, so the two must never be swapped.
+
+    `labels` (DL-240) is the label of the folder the item is in, written only
+    when that is known; `to` and `cc` are the recipients.
     """
     headers = _headers(item)
     sender = getattr(item, "sender", None) or getattr(item, "author", None)
@@ -679,11 +772,13 @@ def _record(item) -> dict:
     text = getattr(item, "text_body", None) or ""
     html = str(body) if body is not None else ""
     attachments = _attachments(item)
-    return {
+    record = {
         "uuid": getattr(getattr(item, "id", None), "id", None) or getattr(item, "id", "") or "",
         "message_id": (getattr(item, "message_id", "") or "").strip(),
         "conversation_id": (getattr(conversation, "id", "") or "") if conversation else "",
         "from": f"{name} <{address}>".strip() if name else address,
+        "to": _addresses(getattr(item, "to_recipients", None)),
+        "cc": _addresses(getattr(item, "cc_recipients", None)),
         "subject": getattr(item, "subject", "") or "",
         "date": _iso(
             getattr(item, "datetime_received", None) or getattr(item, "datetime_sent", None)
@@ -698,6 +793,10 @@ def _record(item) -> dict:
         "attachments": attachments,
         "has_attachments": bool(attachments),
     }
+    labels = _labels(acct, item) if acct is not None else None
+    if labels is not None:
+        record["labels"] = labels
+    return record
 
 
 def _ref(item) -> dict:
@@ -709,6 +808,12 @@ def _ref(item) -> dict:
     }
 
 
+def _when(item) -> datetime | None:
+    """The time a listed item sorts by: received, else sent (a sent item may
+    carry no reliable received time, DL-240)."""
+    return getattr(item, "datetime_received", None) or getattr(item, "datetime_sent", None)
+
+
 async def list_refs(scope_query: str) -> list[dict]:
     """References only — `[{uuid, conversation_id, message_id}]` — for one
     Gmail-shaped query, translated by `translate_query`.
@@ -716,35 +821,73 @@ async def list_refs(scope_query: str) -> list[dict]:
     `message_id` rides along because the ledger keys on it (D4): the Gmail
     façade's refs carry no such field, so enrollment synthesises one from the
     uuid there and keeps the real one here.
+
+    One folder per query, the inbox when none is named — except `in:anywhere`,
+    or a `-in:` term with no `in:`, which lists every mail folder minus the
+    ones negated (DL-240), deduplicated by message id and newest first. In the
+    Sent Items folder the date tokens filter and sort on the SENT time. Never
+    run against a real Exchange server — verify on site.
     """
 
     def run():
         acct = account()
         filters, aqs, folder_name = translate_query(scope_query)
-        folder = _resolve_folder(acct, folder_name) if folder_name else acct.inbox
+        excluded = excluded_folders(scope_query)
+        if folder_name and folder_name.lower() != ANYWHERE:
+            folders = [_resolve_folder(acct, folder_name)]
+        elif folder_name or excluded:
+            folders = _mail_folders(acct, excluded)
+        else:
+            folders = [acct.inbox]
+        only_inbox = len(folders) == 1 and folders[0] is acct.inbox
+        sent_key = None if only_inbox else _folder_key(acct.sent)
         fields = (
             "id",
             "changekey",
             "message_id",
             "conversation_id",
             "datetime_received",
+            "datetime_sent",
             "sender",
             "subject",
             "to_recipients",
         )
-        if aqs:
-            # EWS refuses a QueryString beside field restrictions, so the AQS
-            # goes to the server and the tokens are applied here.
-            items = folder.filter(aqs).only(*fields).order_by("-datetime_received")
-            rows = [i for i in items[: MAX_REFS + 1] if _matches(i, filters)]
-        else:
-            query = folder.filter(**filters) if filters else folder.all()
-            rows = list(query.only(*fields).order_by("-datetime_received")[: MAX_REFS + 1])
+        rows = []
+        seen = set()
+        for folder in folders:
+            sent = sent_key is not None and _folder_key(folder) == sent_key
+            when = "datetime_sent" if sent else "datetime_received"
+            if aqs:
+                # EWS refuses a QueryString beside field restrictions, so the AQS
+                # goes to the server and the tokens are applied here.
+                items = folder.filter(aqs).only(*fields).order_by(f"-{when}")
+                got = [i for i in items[: MAX_REFS + 1] if _matches(i, filters)]
+            else:
+                server = {
+                    (when + key[len("datetime_received") :])
+                    if key.startswith("datetime_received")
+                    else key: value
+                    for key, value in filters.items()
+                }
+                query = folder.filter(**server) if server else folder.all()
+                got = list(query.only(*fields).order_by(f"-{when}")[: MAX_REFS + 1])
+            for item in got:
+                ref = _ref(item)
+                key = ref["message_id"] or ref["uuid"]
+                if key in seen:
+                    continue
+                seen.add(key)
+                rows.append(item)
+            if len(rows) > MAX_REFS:
+                break
         if len(rows) > MAX_REFS:
             raise ExchangeError(
                 f"{scope_query!r} matches more than {MAX_REFS} messages — narrow "
                 "it with an explicit after:/before: window"
             )
+        if len(folders) > 1:
+            oldest = datetime.min.replace(tzinfo=UTC)
+            rows.sort(key=lambda i: _when(i) or oldest, reverse=True)
         return [_ref(i) for i in rows]
 
     return await _thread(run)
@@ -775,7 +918,8 @@ async def get_message(uuid: str) -> dict:
     """
 
     def run():
-        return _record(_fetch(account(), uuid))
+        acct = account()
+        return _record(_fetch(acct, uuid), acct)
 
     return await _thread(run)
 

@@ -91,6 +91,8 @@ class FakeMessage:
         self.headers = headers if headers is not None else []
         self.references = references
         self.to_recipients = [FakeMailbox("operator@example.com")]
+        self.cc_recipients = []
+        self.parent_folder_id = None
         self.in_reply_to = None
         self.moved_to = None
         self.sent = False
@@ -205,9 +207,13 @@ class FakeQuery:
 
 
 class FakeFolder:
-    def __init__(self, name, items=(), path=None, total=0, unread=0, children=()):
+    def __init__(
+        self, name, items=(), path=None, total=0, unread=0, children=(), folder_class="IPF.Note"
+    ):
         self.name = name
         self.absolute = path if path is not None else f"/root/{name}"
+        self.id = f"fid:{self.absolute}"
+        self.folder_class = folder_class
         self.total_count = total
         self.unread_count = unread
         self.items = list(items)
@@ -240,12 +246,16 @@ class FakeAccount:
         self.drafts = FakeFolder("Drafts", path="/root/Drafts")
         self.sent = FakeFolder("Sent Items", path="/root/Sent Items")
         self.archive_msg_folder_root = FakeFolder("Archive", path="/root/Archive")
-        self.calendar = FakeFolder("Calendar", calendar_items, path="/root/Calendar")
-        extra = list(folders) or [FakeFolder("Invoices", path="/root/Invoices", total=7, unread=1)]
+        self.calendar = FakeFolder(
+            "Calendar", calendar_items, path="/root/Calendar", folder_class="IPF.Appointment"
+        )
+        self.extra = list(folders) or [
+            FakeFolder("Invoices", path="/root/Invoices", total=7, unread=1)
+        ]
         self.msg_folder_root = FakeFolder(
             "Top of Information Store",
             path="/root",
-            children=[self.inbox, self.junk, self.sent, *extra],
+            children=[self.inbox, self.junk, self.sent, *self.extra],
         )
         self.fetched = []
         self.primary_smtp_address = "Operator@corp.example"
@@ -253,7 +263,15 @@ class FakeAccount:
     def fetch(self, ids=None, **kwargs):
         wanted = {getattr(i, "id", i) for i in (ids or [])}
         self.fetched.append(wanted)
-        for folder in (self.inbox, self.junk, self.sent, self.calendar):
+        for folder in (
+            self.inbox,
+            self.junk,
+            self.sent,
+            self.drafts,
+            self.trash,
+            self.calendar,
+            *self.extra,
+        ):
             for item in folder.items:
                 if item.id.id in wanted:
                     yield item
@@ -365,6 +383,21 @@ def test_an_unknown_token_becomes_free_text_rather_than_vanishing():
     assert "-category:promotions" in aqs and "has:attachment" in aqs
 
 
+def test_the_anywhere_query_names_every_folder_and_a_negated_one_is_left_out():
+    """The feed's and the sweep's query since DL-240. `-in:drafts` is a
+    negation, never AQS free text (which would narrow the search to mail
+    containing the words)."""
+    filters, aqs, folder = exchange.translate_query("in:anywhere -in:drafts newer_than:1d")
+    assert folder == "anywhere" and aqs is None
+    assert "datetime_received__gt" in filters
+    assert exchange.excluded_folders("in:anywhere -in:drafts newer_than:1d") == ["drafts"]
+    assert exchange.excluded_folders('in:anywhere -IN:Drafts -in:"Old Stuff"') == [
+        "Drafts",
+        "Old Stuff",
+    ]
+    assert exchange.excluded_folders("in:inbox -category:promotions") == []
+
+
 def test_a_malformed_newer_than_is_free_text_not_a_crash():
     _, aqs, _ = exchange.translate_query("newer_than:soon")
     assert aqs == "newer_than:soon"
@@ -386,6 +419,8 @@ async def test_get_message_returns_the_gmail_facade_record_shape(mailbox):
         "message_id",
         "conversation_id",
         "from",
+        "to",
+        "cc",
         "subject",
         "date",
         "body_text",
@@ -666,6 +701,86 @@ async def test_list_refs_applies_the_tokens_client_side_under_an_aqs_search(mail
     refs = await exchange.list_refs("from:dana@example.com invoice")
     assert mailbox.inbox.last_filter[0] == ("invoice",)
     assert [r["uuid"] for r in refs] == ["AAA="]
+
+
+def _in(folder, item):
+    item.parent_folder_id = FakeId(folder.id)
+    folder.items.append(item)
+    return item
+
+
+@pytest.mark.asyncio
+async def test_anywhere_lists_every_mail_folder_but_the_negated_ones(mailbox):
+    """`in:anywhere -in:drafts`: inbox, sent, junk and a folder of the
+    operator's own are listed; Drafts (negated) and the calendar (not mail)
+    are not. A message seen in two folders is one reference, and the merged
+    list is newest first by received time, else sent time."""
+    day = datetime(2026, 9, 25, tzinfo=UTC)
+    mailbox.inbox.items = []
+    _in(mailbox.inbox, FakeMessage(item_id="IN=", message_id="<in@x>", received=day))
+    sent = _in(mailbox.sent, FakeMessage(item_id="SENT=", message_id="<sent@x>"))
+    sent.datetime_received = None
+    sent.datetime_sent = day + timedelta(hours=2)
+    _in(
+        mailbox.junk,
+        FakeMessage(item_id="JUNK=", message_id="<junk@x>", received=day - timedelta(hours=1)),
+    )
+    _in(mailbox.extra[0], FakeMessage(item_id="INV=", message_id="<in@x>", received=day))
+    _in(mailbox.drafts, FakeMessage(item_id="DRAFT=", message_id="<draft@x>", received=day))
+    mailbox.msg_folder_root.children += [mailbox.drafts, mailbox.trash, mailbox.calendar]
+    mailbox.calendar.items = [FakeMessage(item_id="CAL=", message_id="<cal@x>", received=day)]
+
+    refs = await exchange.list_refs("in:anywhere -in:drafts after:2026/09/01")
+    assert [r["uuid"] for r in refs] == ["SENT=", "IN=", "JUNK="]
+    # In Sent Items the date token filters and sorts on the sent time.
+    assert mailbox.sent.last_filter == ((), {"datetime_sent__gt": datetime(2026, 9, 1, tzinfo=UTC)})
+    assert mailbox.inbox.last_filter == (
+        (),
+        {"datetime_received__gt": datetime(2026, 9, 1, tzinfo=UTC)},
+    )
+    assert mailbox.drafts.last_filter is None and mailbox.calendar.last_filter is None
+
+
+@pytest.mark.asyncio
+async def test_a_negated_folder_alone_lists_everywhere_else(mailbox):
+    _in(mailbox.sent, FakeMessage(item_id="SENT=", message_id="<sent@x>"))
+    refs = await exchange.list_refs("-in:inbox")
+    assert [r["uuid"] for r in refs] == ["SENT="]
+    assert mailbox.inbox.last_filter is None
+
+
+@pytest.mark.asyncio
+async def test_a_sent_item_with_no_received_time_passes_a_date_token_client_side(mailbox):
+    """Under an AQS search the tokens are applied here; a sent item with no
+    received time is judged by its sent time, never dropped for lacking one."""
+    item = _in(mailbox.sent, FakeMessage(item_id="SENT=", message_id="<sent@x>"))
+    item.datetime_received = None
+    item.datetime_sent = datetime(2026, 9, 25, tzinfo=UTC)
+    refs = await exchange.list_refs("in:sent after:2026/09/01 budget")
+    assert [r["uuid"] for r in refs] == ["SENT="]
+
+
+@pytest.mark.asyncio
+async def test_a_record_carries_its_folder_as_a_label_and_its_recipients(mailbox):
+    """DL-240: the folder the item is in, as the ledger's label vocabulary
+    (Junk Email is `spam`); a folder of the operator's own by its name; no
+    parent folder, no `labels` key."""
+    sent = _in(mailbox.sent, FakeMessage(item_id="SENT=", message_id="<sent@x>"))
+    sent.to_recipients = [FakeMailbox("jane.doe@example.com", "Doe, Jane")]
+    sent.cc_recipients = [FakeMailbox("john.rivers@example.com")]
+    record = await exchange.get_message("SENT=")
+    assert record["labels"] == ["sent"]
+    assert record["to"] == '"Doe, Jane" <jane.doe@example.com>'
+    assert record["cc"] == "john.rivers@example.com"
+    _in(mailbox.junk, FakeMessage(item_id="JUNK=", message_id="<junk@x>"))
+    assert (await exchange.get_message("JUNK="))["labels"] == ["spam"]
+    _in(mailbox.extra[0], FakeMessage(item_id="INV=", message_id="<inv@x>"))
+    assert (await exchange.get_message("INV="))["labels"] == ["invoices"]
+    assert "labels" not in await exchange.get_message("AAA=")
+
+
+def test_every_folder_label_names_a_distinguished_folder():
+    assert set(exchange.FOLDER_LABELS) <= set(exchange.DISTINGUISHED_FOLDERS.values())
 
 
 # --- folders ------------------------------------------------------------------

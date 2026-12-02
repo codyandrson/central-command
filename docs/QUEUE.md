@@ -160,9 +160,16 @@ parallel token spend.
 
 Two intake loops, two knobs:
 
-- **Live feed** — `CC_FEED_QUERY` (default `in:inbox newer_than:1d`) is the
-  provider search the poll loop (`CC_FEED_POLL_SECONDS`, default 60s) runs.
-  This one string decides what new mail is ingested at all; keep it narrow.
+- **Live feed** — `CC_FEED_QUERY` (default `in:anywhere -in:drafts
+  newer_than:1d`) is the provider search the poll loop (`CC_FEED_POLL_SECONDS`,
+  default 60s) runs. This one string decides what new mail is ingested at all.
+  The default considers EVERY email (DL-240): sent and received, every folder
+  and label, spam and trash included; drafts are left out (nobody sent or
+  received them yet, and they change under edit). Each work item records the
+  mail's `labels`, `to`, `cc` and, when the labels are known, its `direction`
+  (`sent` or `received`); the triage prompt tells the agent when the operator
+  sent the mail, and when it sits in spam or the trash. Mail rules and the
+  sender half of the relatedness lock never apply to sent mail.
 - **Backlog sweep** — the historical walk, run on demand:
 
   ```bash
@@ -193,6 +200,13 @@ Two intake loops, two knobs:
 
   One `dispatch/step` per item is the hand-cranked drain — the same claim
   path the continuous loop uses, minus the loop.)
+
+  The sweep walks ONE query, `CC_BACKLOG_QUERY` (default `in:anywhere
+  -in:drafts`, the feed's places without its time bound). Change it and the
+  next start walks again from the top with the new query, and a sweep that
+  finished under the old one no longer reads as done (`query_changed` in its
+  state): enrollment dedupes on message id, so the walk re-lists known mail
+  without enrolling it twice.
 
   To reach further back later: set an earlier date and re-run. This is safe —
   the sweep walks backwards in `CC_BACKLOG_WINDOW_DAYS` windows enrolling
@@ -232,7 +246,9 @@ Two rules follow from the table:
 
 1. **The two query strings** — `CC_FEED_QUERY` and `CC_BACKLOG_QUERY` — are
    written in Gmail dialect on both providers; the Exchange client translates
-   them.
+   them. `in:anywhere` lists every mail folder under the message folder root on
+   Exchange, `-in:<folder>` leaves one out, and Sent Items is filtered and
+   sorted on the sent time (unverified against a real server).
 2. **The ledger id is not a cosmetic choice.** Gmail's message id is immutable,
    so enrollment keys on it. EWS's `ItemId` CHANGES when a message moves
    folder, so on Exchange the idempotency key is the RFC 822

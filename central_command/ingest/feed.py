@@ -89,6 +89,10 @@ async def poll_once() -> dict:
                 in_a_row = 0
             continue
         in_a_row = 0
+        if not isinstance(msg.get("labels"), list) and isinstance(ref.get("labels"), list):
+            # The list showed the labels and the read did not (Gmail's MCP
+            # search): the reference's are the message's (DL-240).
+            msg = {**msg, "labels": ref["labels"]}
         result = await ledger.enroll_provider_message(msg)
         if result["enrolled"]:
             enrolled += 1
@@ -185,6 +189,22 @@ _SWEEP_KEY = "backlog_sweep"
 _DAY = 86_400
 
 
+def backlog_view(state: dict | None) -> dict | None:
+    """The stored sweep state as the operator should read it. A sweep is
+    progress through ONE query (`state["query"]`); when the configured
+    `backlog_query` is another (DL-240 widened it from the inbox to every
+    place), nothing has been swept for the configured one, so a sweep that
+    completed under the old query is not done for the new one and says so."""
+    if state is None or "query" not in state or state["query"] == settings.backlog_query:
+        return state
+    return {
+        **state,
+        "done": False,
+        "query_changed": True,
+        "configured_query": settings.backlog_query,
+    }
+
+
 class BacklogSweeper:
     """Walks the mailbox history BACKWARDS in time-windowed list queries,
     enrolling references only (content is fetched at claim time).
@@ -208,7 +228,11 @@ class BacklogSweeper:
         return self._task is not None and not self._task.done()
 
     def status(self) -> dict:
-        return {"running": self.running, "state": self.state, "last_error": self.last_error}
+        return {
+            "running": self.running,
+            "state": backlog_view(self.state),
+            "last_error": self.last_error,
+        }
 
     async def start(self, cutoff_date: str | None = None) -> dict:
         if self.running:
@@ -227,8 +251,14 @@ class BacklogSweeper:
         horizon = int(parsed.timestamp())
 
         state = await repo.get_feed_state(_SWEEP_KEY)
-        if state is None or state.get("done"):
-            # Fresh (or re-run after completion — cheap: dedupe skips the known).
+        previous_query = state.get("query") if state else None
+        query_changed = state is not None and previous_query != settings.backlog_query
+        if state is None or state.get("done") or query_changed:
+            # Fresh (or re-run after completion — cheap: dedupe skips the
+            # known). A changed query starts from the top too: the cursor is
+            # progress through the OLD query, and the new one has swept
+            # nothing (enrollment is idempotent, so re-listing known mail costs
+            # a list, never a second work item).
             state = {
                 "query": settings.backlog_query,
                 "before": int(time.time()),
@@ -253,6 +283,7 @@ class BacklogSweeper:
                 "query": state["query"],
                 "before": state["before"],
                 "horizon": state["horizon"],
+                **({"previous_query": previous_query} if query_changed else {}),
             },
             actor="feed",
         )

@@ -134,9 +134,11 @@ ALWAYS_DERIVED_LINKS = ("llm_proxy_ui_url", "neo4j_browser_url")
 # `completion-as-app` sends. Neither carries anything about the install.
 EMBED_PROBE_TEXT = "Central Command self-check"
 COMPLETION_PROBE_PROMPT = "Reply with the single word OK."
-# `mail`'s list query: the default feed query, which both providers already
-# answer (Exchange translates it). References only — never content, never a
-# write, never a mark-read.
+# `mail`'s list query: one day of the inbox, which both providers answer
+# (Exchange translates it). Deliberately NOT the feed's query since DL-240
+# (`in:anywhere -in:drafts newer_than:1d`): on Exchange that lists every mail
+# folder, a request per folder, and the probe only has to prove the mailbox
+# answers. References only — never content, never a write, never a mark-read.
 MAIL_PROBE_QUERY = "in:inbox newer_than:1d"
 
 

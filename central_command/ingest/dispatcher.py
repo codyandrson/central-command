@@ -26,6 +26,7 @@ and `held` on the status) whenever the queue has claimable rows it may not take.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 from datetime import UTC, date, datetime
@@ -131,7 +132,12 @@ def email_age_line(item: dict, today: date | None = None) -> str | None:
     (2026-11-06)." The ONE age calculation: the triage prompt
     (`_with_age_context`) and the dismissal auditor's input
     (`gateway.auditor.audit_dismissal`, DL-231) both call it, so the two agents
-    are told the same age against the same reference day."""
+    are told the same age against the same reference day.
+
+    Mail the operator SENT (`payload.direction == "sent"`, DL-240) is told as
+    what it is: their own outgoing mail, with the questions such a mail
+    answers. Received mail and mail of unknown direction keep the sentence
+    above, word for word."""
     received = item.get("received_at")
     if isinstance(received, str):
         try:
@@ -151,7 +157,46 @@ def email_age_line(item: dict, today: date | None = None) -> str | None:
         age = f"{days} day{'s' if days != 1 else ''} before today"
     else:
         age = f"{-days} day{'s' if days != -1 else ''} AFTER today (a clock disagrees)"
+    if _payload(item).get("direction") == "sent":
+        return (
+            f"The operator SENT this email on {sent.isoformat()}, {age} ({today.isoformat()}). "
+            "It is their own outgoing mail, so the question is never why they received it: "
+            "decide what it closes or changes in work already tracked, what it commits the "
+            "operator to, and what lasting fact it records, and dismiss it when it does none "
+            "of those."
+        )
     return f"This email was received on {sent.isoformat()}, {age} ({today.isoformat()})."
+
+
+def _payload(item: dict) -> dict:
+    payload = item.get("payload")
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except ValueError:
+            return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+# Where the mailbox files a mail, as a fact (DL-240): the feed considers every
+# place, spam and trash included, and the agent is told where this one sits.
+_FILED_PLACES = ("spam", "trash")
+
+
+def email_folder_line(item: dict) -> str | None:
+    """One sentence saying the mail sits in spam or in the trash, or None.
+    The filing is the mail provider's or the operator's: stated as where the
+    mail is, never as a verdict on it."""
+    labels = _payload(item).get("labels")
+    if not isinstance(labels, list):
+        return None
+    places = [p for p in _FILED_PLACES if p in labels]
+    if not places:
+        return None
+    return (
+        f"The mailbox files this email in {' and '.join(places)}: filed there by the mail "
+        "provider or by the operator. That is where it sits, not a judgement of what it is."
+    )
 
 
 def _with_age_context(prompt: str, item: dict, today: date | None = None) -> str:
@@ -161,17 +206,22 @@ def _with_age_context(prompt: str, item: dict, today: date | None = None) -> str
     today and its facts recorded as becoming true today. Same convention as the
     recurrence note — a fact for the agent to weigh, no directive."""
     line = email_age_line(item, today)
-    if line is None:
-        return prompt
-    return prompt + f"\n\n[queue context] {line}"
+    if line is not None:
+        prompt += f"\n\n[queue context] {line}"
+    folder = email_folder_line(item)
+    if folder is not None:
+        prompt += f"\n\n[queue context] {folder}"
+    return prompt
 
 
 async def _with_recurrence_context(prompt: str, item: dict) -> str:
     """Factual recurrence count for triage context (2026-08-17, Myprotein: 152
     individual dismissals of the same sender). Purely a fact for the agent to
-    weigh — no directive language, and the ledger row itself is untouched."""
-    sender = (item.get("payload") or {}).get("from")
-    if not sender:
+    weigh — no directive language, and the ledger row itself is untouched.
+    Not for mail the operator sent (DL-240): its sender is the operator."""
+    payload = item.get("payload") or {}
+    sender = payload.get("from")
+    if not sender or payload.get("direction") == "sent":
         return prompt
     n = await repo.count_prior_individual_dismissals(sender)
     if n < 3:

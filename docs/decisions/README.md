@@ -341,5 +341,6 @@ must stand on its own; the cite names where the operator's ruling is filed.
 | DL-237 | Gmail and Google Calendar can be reached through Google's own MCP servers; Google's approval questions are the operator's to answer | active | 2026-11-26 | test: `tests/test_google_mcp.py::test_every_call_sends_the_headers_and_meta_google_requires` (+21 more) | [process.md](process.md) |
 | DL-238 | On Gmail an agent proposes a draft and the operator sends it; the draft is created through Google's MCP server | active | 2026-11-27 | test: `tests/test_mail_draft.py::test_a_draft_is_proposed_reversible_with_what_the_operator_reads` (+19 more) | [process.md](process.md) |
 | DL-239 | The dismissal auditor verifies a claim against the source with read-only packs it is granted; no grant can give it anything but a read | active | 2026-12-02 | test: `tests/test_auditor_reads.py::test_the_default_grant_is_every_pure_read_pack_and_each_exception_is_named` (+9 more) | [process.md](process.md) |
+| DL-240 | Every email is considered: the feed and the backlog list every place but drafts, and sent mail is told as the operator's own | active | 2026-12-02 | test: `tests/test_relatedness_hold.py::test_the_sender_key_never_relates_mail_the_operator_sent` (+6 more) | [process.md](process.md) |
 
 <!-- END GENERATED INDEX -->

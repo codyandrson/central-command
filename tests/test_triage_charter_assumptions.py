@@ -66,3 +66,12 @@ def test_the_charter_keeps_its_placeholders_and_step_numbers():
         assert placeholder in CHARTER, placeholder
     steps = re.findall(r"^([1-4])\. [A-Z]+", CHARTER, flags=re.MULTILINE)
     assert steps == ["1", "2", "3", "4"], steps
+
+
+def test_mail_the_operator_sent_is_their_own_outgoing_mail():
+    """DL-240: every email is considered, sent mail included. The dispatcher
+    says so in the input too, because a saved charter may lack this paragraph."""
+    assert "MAIL THE OPERATOR SENT:" in CHARTER
+    assert "the question is never why they received it" in CHARTER
+    assert "what it commits the operator to" in CHARTER
+    assert "When it does none of those, dismiss it." in CHARTER

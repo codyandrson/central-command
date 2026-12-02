@@ -262,6 +262,76 @@ async def test_a_processed_item_under_a_missing_or_done_session_is_free():
     assert (await _claimable()) is not None
 
 
+# --- mail the operator sent (DL-240) ------------------------------------------
+
+
+async def _provider_mail(n: int, *, sender: str, subject: str, labels: list[str]) -> str:
+    out = await ledger.enroll_provider_message(
+        {
+            "uuid": f"hold{n}",
+            "message_id": f"<{TAG}-p{n}@example.com>",
+            "conversation_id": f"holdthread{n}",
+            "from": sender,
+            "to": "jane.doe@example.com",
+            "subject": subject,
+            "date": "2026-07-01T09:00:00+00:00",
+            "body_text": "Hello.",
+            "labels": labels,
+        }
+    )
+    return out["item_id"]
+
+
+@needs_pg
+async def test_the_sender_key_never_relates_mail_the_operator_sent():
+    """Every sent mail's sender is the operator: by sender, all of it would be
+    one family, and on a corporate domain it would lock against every
+    colleague's mail. Busy sent mail holds neither another sent mail nor a
+    colleague's received mail by sender."""
+    first = await _provider_mail(
+        1, sender="Op <operator@corp.example>", subject="Budget", labels=["sent"]
+    )
+    await _provider_mail(2, sender="Op <operator@corp.example>", subject="Lunch", labels=["sent"])
+    await _provider_mail(
+        3, sender="Jane <jane.doe@corp.example>", subject="Roadmap", labels=["inbox"]
+    )
+    row = await _row(first)
+    assert row["payload"]["direction"] == "sent"
+    sid = await _session("RUNNING")
+    claimed = await repo.claim_specific_work_item(first, sid)
+    assert claimed is not None
+    seen = []
+    while (item := await repo.claim_next_work_item(sid)) is not None:
+        seen.append(item["id"])
+    assert len(seen) == 2, "neither the other sent mail nor the colleague's is held"
+    assert (await repo.held_work_items())["held"] == 0
+
+
+@needs_pg
+async def test_two_received_mails_from_one_sender_family_still_relate():
+    """The exemption is for sent mail only."""
+    await _provider_mail(
+        1, sender="Jane <jane.doe@corp.example>", subject="Budget", labels=["inbox"]
+    )
+    await _provider_mail(
+        2, sender="John <john.rivers@corp.example>", subject="Lunch", labels=["inbox"]
+    )
+    sid = await _session("RUNNING")
+    assert await repo.claim_next_work_item(sid) is not None
+    assert await _claimable() is None
+
+
+@needs_pg
+async def test_a_sent_mail_still_relates_by_subject():
+    await _provider_mail(1, sender="operator@corp.example", subject="Budget", labels=["sent"])
+    await _provider_mail(
+        2, sender="jane.doe@elsewhere.example", subject="Re: Budget", labels=["inbox"]
+    )
+    sid = await _session("RUNNING")
+    assert await repo.claim_next_work_item(sid) is not None
+    assert await _claimable() is None
+
+
 # --- the fourth key ----------------------------------------------------------
 
 

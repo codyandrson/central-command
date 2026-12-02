@@ -132,3 +132,127 @@ async def test_a_refs_only_row_hydrated_after_the_claim_gets_the_age_line(monkey
     }
     await ledger.hydrate_work_item(kept)
     assert kept["received_at"].date() == date(2026, 1, 20)
+
+
+# --- mail the operator sent (DL-240) ------------------------------------------
+
+
+def test_mail_the_operator_sent_is_told_as_their_own_outgoing_mail():
+    """Every email is considered now, sent mail included. The sentence for a
+    received mail would ask the agent why the operator received their own
+    words; a sent mail is told as what it is, with the questions it answers."""
+    item = {
+        "received_at": datetime(2026, 11, 5, 12, 0, tzinfo=UTC),
+        "payload": {"direction": "sent", "labels": ["sent"]},
+    }
+    line = dispatcher.email_age_line(item, TODAY)
+    assert line.startswith("The operator SENT this email on 2026-11-05, 1 day before today")
+    assert "(2026-11-06)" in line
+    low = line.lower()
+    assert "their own outgoing mail" in low and "never why they received it" in low
+    assert "closes or changes in work already tracked" in low
+    assert "commits the operator to" in low and "lasting fact" in low
+    assert "dismiss it when it does none of those" in low
+    assert "received on" not in low
+
+
+def test_received_and_unknown_direction_keep_the_pinned_sentence():
+    when = datetime(2026, 11, 5, 12, 0, tzinfo=UTC)
+    for payload in ({"direction": "received", "labels": ["inbox"]}, {}, None):
+        item = {"received_at": when, "payload": payload}
+        assert dispatcher.email_age_line(item, TODAY) == (
+            "This email was received on 2026-11-05, 1 day before today (2026-11-06)."
+        )
+    # The auditor reads the stored row, whose payload may arrive as JSON text.
+    as_json = {"received_at": when, "payload": '{"direction": "sent"}'}
+    assert dispatcher.email_age_line(as_json, TODAY).startswith("The operator SENT")
+
+
+def test_spam_and_trash_are_stated_as_where_the_mail_sits():
+    when = datetime(2026, 11, 5, 12, 0, tzinfo=UTC)
+    spam = {"received_at": when, "payload": {"labels": ["spam"], "direction": "received"}}
+    out = dispatcher._with_age_context("p", spam, today=TODAY)
+    assert out.count("[queue context]") == 2
+    assert "[queue context] The mailbox files this email in spam" in out
+    assert "not a judgement of what it is" in out
+    both = {"payload": {"labels": ["trash", "spam"]}}
+    assert "files this email in spam and trash" in dispatcher._with_age_context("p", both)
+    plain = {"received_at": when, "payload": {"labels": ["inbox"]}}
+    assert dispatcher.email_folder_line(plain) is None
+    assert dispatcher.email_folder_line({"payload": {}}) is None
+
+
+async def test_the_auditor_reads_the_same_sent_sentence(monkeypatch):
+    from central_command.gateway import auditor
+
+    async def fake_item(item_id):
+        return {
+            "id": item_id,
+            "received_at": "2026-11-05T12:00:00+00:00",
+            "payload": {"direction": "sent", "labels": ["sent"]},
+        }
+
+    monkeypatch.setattr(repo, "get_work_item", fake_item)
+    monkeypatch.setattr(dispatcher, "_today_local", lambda: TODAY)
+    block = await auditor.time_context("wi_sent")
+    assert "- The operator SENT this email on 2026-11-05" in block
+    assert "never read them as today" in block
+
+
+async def test_a_backlog_ref_learns_its_direction_at_hydration(monkeypatch):
+    """A refs-only row carries no content until the claim; hydration writes
+    `to`, `cc`, `labels` and `direction`. The labels the LIST showed (Gmail's
+    MCP search) serve when the message read carries none."""
+
+    async def fake_get_message(uuid):
+        return {
+            "uuid": uuid,
+            "conversation_id": uuid,
+            "from": "Operator <operator@example.com>",
+            "to": "Jane Doe <jane.doe@example.com>",
+            "cc": "john.rivers@example.com",
+            "subject": "Re: Contract",
+            "date": "2026-11-05T12:00:00+00:00",
+            "body_text": "I will send the signed copy by Friday.",
+        }
+
+    async def fake_persist(item_id, payload, subject, received_at):
+        return None
+
+    monkeypatch.setattr(email_facade, "get_message", fake_get_message)
+    monkeypatch.setattr(repo, "hydrate_work_item", fake_persist)
+    item = {
+        "id": "wi_sent_ref",
+        "received_at": None,
+        "subject": None,
+        "payload": {"provider_uuid": "p1", "deferred_fetch": True, "labels": ["sent"]},
+    }
+    await ledger.hydrate_work_item(item)
+    payload = item["payload"]
+    assert payload["direction"] == "sent" and payload["labels"] == ["sent"]
+    assert payload["to"] == "Jane Doe <jane.doe@example.com>"
+    assert payload["cc"] == "john.rivers@example.com"
+    assert "\nTo: Jane Doe <jane.doe@example.com>\nCc: john.rivers@example.com\n" in payload["text"]
+    framed = dispatcher._with_age_context(payload["text"], item, today=TODAY)
+    assert "[queue context] The operator SENT this email on 2026-11-05" in framed
+
+    # No labels anywhere: no direction key, never a guess.
+    unknown = {
+        "id": "wi_unknown_ref",
+        "received_at": None,
+        "subject": None,
+        "payload": {"provider_uuid": "p2", "deferred_fetch": True},
+    }
+    await ledger.hydrate_work_item(unknown)
+    assert "direction" not in unknown["payload"] and "labels" not in unknown["payload"]
+
+
+def test_direction_reads_the_labels():
+    assert ledger.mail_direction(["sent"]) == "sent"
+    assert ledger.mail_direction(["sent", "important"]) == "sent"
+    # A mail to oneself is in both: it was received.
+    assert ledger.mail_direction(["sent", "inbox"]) == "received"
+    assert ledger.mail_direction(["inbox"]) == "received"
+    assert ledger.mail_direction(["spam"]) == "received"
+    assert ledger.mail_direction([]) == "received"
+    assert ledger.mail_direction(None) is None

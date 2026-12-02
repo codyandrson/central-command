@@ -25,7 +25,7 @@ from central_command.db import repo
 from central_command.gateway import gateway
 from central_command.ingest import bulk_dismiss, ledger
 from central_command.ingest.dispatcher import dispatch_item, dispatch_once, dispatcher
-from central_command.ingest.feed import feed, sweeper
+from central_command.ingest.feed import backlog_view, feed, sweeper
 from central_command.integrations import neo4j_reader, neo4j_writer
 from central_command.runtime.models import resolve_model, resolve_session_model
 from central_command.skills.ids import SKILL_ID_HELP, SKILL_ID_RE
@@ -4624,7 +4624,9 @@ async def _email_feed_source() -> dict:
             "backlog_query": settings.backlog_query,
             "backlog_window_days": settings.backlog_window_days,
         },
-        "cursor": await repo.get_feed_state("backlog_sweep"),
+        # The sweep's cursor as the operator should read it: a sweep finished
+        # under an older backlog query is not done for the configured one.
+        "cursor": backlog_view(await repo.get_feed_state("backlog_sweep")),
         "last_polled_at": poll["last_fired_at"] if poll else None,
         "overview": None,
         "feed_overview": {

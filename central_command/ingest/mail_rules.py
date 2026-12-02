@@ -200,10 +200,13 @@ def _fields_match(spec: dict, fields: dict) -> bool:
 
 def matches(rule: dict, item: dict) -> bool:
     """Does this ACTIVE rule take this item? Criteria all hold, and no
-    exception does. An operator-reopened item (`rule_exempt`) never matches."""
+    exception does. An operator-reopened item (`rule_exempt`) never matches,
+    and neither does mail the operator SENT (`direction == "sent"`, DL-240):
+    a rule names a sender, and the sender of a sent mail is the operator."""
     if rule.get("revoked_at"):
         return False
-    if (item.get("payload") or {}).get("rule_exempt"):
+    payload = item.get("payload") or {}
+    if payload.get("rule_exempt") or payload.get("direction") == "sent":
         return False
     fields = item_fields(item)
     crit = normalize(rule.get("criteria"))

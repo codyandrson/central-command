@@ -37,8 +37,10 @@ normaliser writes "absent", and the gap is recorded in DL-237:
   page), so the references are every message of every matching thread
   (`get_thread` when a thread holds more than the page shows). That is a
   superset of the REST `messages.list` answer, never a subset: mail is re-read,
-  never skipped. Under an inbox query a message that is not in the inbox is
-  left out (`_in_scope`); for any other query the siblings stay, which is why
+  never skipped. A message the query's `in:` terms rule out (not in the inbox
+  under `in:inbox`, a draft under `-in:drafts`) is left out (`_in_scope`), and
+  each reference carries the labels the search showed (DL-240); otherwise the
+  siblings stay, which is why
   bulk dismiss asks `email_facade.lists_whole_conversations()` and refuses a
   match it cannot pin. A thread Google withholds (`omittedContent`) cannot be
   read at all: when the reason is a missing approval the page is a 422 naming
@@ -583,6 +585,8 @@ async def _from_raw(mid: str, data: dict, timeout: float) -> dict:
     }
     if internal:
         message["internalDate"] = internal
+    if isinstance(labels := pick("labelIds"), list):
+        message["labelIds"] = labels
     return google.normalize_message(message)
 
 
@@ -650,6 +654,9 @@ def from_full_content(data: dict) -> dict:
         "has_attachments": len(attachments) > 0,
         "attachments": attachments,
     }
+    labels = google.mail_labels(data.get("labelIds"))
+    if labels is not None:
+        out["labels"] = labels
     return {k: v for k, v in out.items() if not (k in ("uuid", "conversation_id") and v is None)}
 
 
@@ -715,31 +722,54 @@ def _thread_key(thread: dict, shown: list[dict]) -> tuple:
     )
 
 
-# A plain `in:inbox` term, not negated. A query that uses OR or braces is left
-# alone: its inbox term may be one alternative of several.
-_IN_INBOX = re.compile(r"(?<![\w:-])in:inbox(?![\w-])", re.IGNORECASE)
+# An `in:<place>` term, negated or not. A query that uses OR or braces is left
+# alone: its terms may be alternatives of each other.
+_IN_TERM = re.compile(r"(?<![\w:-])(-?)in:([\w-]+)", re.IGNORECASE)
 _ALTERNATIVES = re.compile(r"[{}]|(?<!\S)OR(?!\S)")
+# The places `in:` names that are a Gmail system label on the message. Gmail's
+# `in:anywhere` is every place, spam and trash included: no label filter. A
+# place not listed here (a user label, `in:snoozed`) is not checked.
+_IN_LABEL = {
+    "inbox": "INBOX",
+    "sent": "SENT",
+    "spam": "SPAM",
+    "trash": "TRASH",
+    "drafts": "DRAFT",
+    "draft": "DRAFT",
+    "starred": "STARRED",
+    "important": "IMPORTANT",
+}
 
 
 def _in_scope(query: str, message: dict) -> bool:
     """Google searches by THREAD, so a matching thread comes back with all of
-    its messages, the operator's own replies among them. For the inbox query
-    (the feed's) a message Google labels and that is not in the inbox is not a
-    match, as it is not for the REST client's message search. A message with no
-    label list is kept: re-reading is acceptable, skipping is not."""
+    its messages, the operator's own replies among them. A message the query's
+    `in:` terms rule out is not a match, as it is not for the REST client's
+    message search: a positive `in:inbox` (the old feed's query) keeps only
+    messages in the inbox, and a negated `-in:drafts` (the feed's query since
+    DL-240) drops a message carrying the draft label. `in:anywhere` filters
+    nothing. A message with no label list is kept: re-reading is acceptable,
+    skipping is not."""
     labels = message.get("labelIds")
     if not isinstance(labels, list) or _ALTERNATIVES.search(query):
         return True
-    if _IN_INBOX.search(query):
-        return "INBOX" in labels
+    for negated, place in _IN_TERM.findall(query):
+        label = _IN_LABEL.get(place.lower())
+        if label is None:
+            continue
+        if negated and label in labels:
+            return False
+        if not negated and label not in labels:
+            return False
     return True
 
 
 async def _mail_list(payload: dict, timeout: float) -> dict:
     """mode `list`: `search_threads` page by page, then every message of every
     matching thread (`get_thread` when the page shows only part of one) →
-    the REST client's references-only envelope. Under an inbox query, a
-    thread's messages that are not in the inbox are left out (`_in_scope`)."""
+    the REST client's references-only envelope. A thread's messages that the
+    query's `in:` terms rule out are left out (`_in_scope`), and each reference
+    carries the message's `labels` when the search showed them."""
     query = payload["scope_query"]
     threads: list[dict] = []
     omitted: dict[str, int] = {}
@@ -826,7 +856,14 @@ async def _mail_list(payload: dict, timeout: float) -> dict:
             if google._id_ok(mid) and google._id_ok(conv):
                 if mid not in seen:
                     seen.add(mid)
-                    messages.append({"uuid": mid, "conversation_id": conv})
+                    ref: dict[str, Any] = {"uuid": mid, "conversation_id": conv}
+                    # The search shows each message's labels and the message
+                    # read may not (DL-240): they ride the reference, so the
+                    # ledger knows a sent mail without a further request.
+                    labels = google.mail_labels(m.get("labelIds"))
+                    if labels is not None:
+                        ref["labels"] = labels
+                    messages.append(ref)
             else:
                 dropped += 1
                 log.info("google mcp: list dropped an out-of-alphabet entry")
