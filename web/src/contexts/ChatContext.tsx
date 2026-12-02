@@ -53,6 +53,7 @@ import { useChatMessages, mergeFinalMessages, patchThinkingDuration } from '@/ho
 import { useChatStreaming } from '@/hooks/useChatStreaming';
 import { useChatRecovery } from '@/hooks/useChatRecovery';
 import { useChatTTS } from '@/hooks/useChatTTS';
+import { RpcResponseError } from '@/hooks/useWebSocket';
 
 // ─── Exported types (consumed by features/chat components) ──────────────────────
 
@@ -671,6 +672,22 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       msgHook.setAllMessages(prev => prev.map(confirmMsg));
       msgHook.setMessages((prev: ChatMsg[]) => prev.map(confirmMsg));
     } catch (e) {
+      // The gateway answered with a refusal (an attachment it cannot deliver, a
+      // blocked composer): it refuses BEFORE a turn exists and leaves no
+      // transcript row and no lifecycle frame (`api/attachments.py`), so the
+      // message was never sent. Take it back and rethrow: the composer's own
+      // catch (InputBar.handleSend) restores the draft, keeps the staged files
+      // and shows the API's reason. Anything else (a timeout, a dropped socket)
+      // leaves the outcome unknown, so it keeps the failed bubble below.
+      if (e instanceof RpcResponseError) {
+        const withoutSent = (list: ChatMsg[]) => list.filter(m => m.tempId !== tempId);
+        msgHook.setAllMessages(withoutSent);
+        msgHook.setMessages(withoutSent);
+        setIsGenerating(false);
+        setProcessingStage(null);
+        throw e;
+      }
+
       const errMsg = e instanceof Error ? e.message : String(e);
 
       const failMsg = (m: ChatMsg) => m.tempId === tempId ? { ...m, pending: false, failed: true } : m;
@@ -681,7 +698,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         msgId: generateMsgId(),
         role: 'system',
         html: 'Send error: ' + errMsg,
-        rawText: '',
+        rawText: 'Send error: ' + errMsg,
         timestamp: new Date(),
       };
       msgHook.setAllMessages(prev => [...prev, errMsgBubble]);

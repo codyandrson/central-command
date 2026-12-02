@@ -3,6 +3,20 @@ import type { GatewayMessage, GatewayEvent, GatewayResponse } from '@/types';
 
 type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
 
+/**
+ * The gateway ANSWERED the request with `ok: false` (as opposed to a timeout or
+ * a dropped socket, where the caller cannot know what happened). For `chat.send`
+ * that is a refusal before any turn exists (`nerve_gateway._chat_send`: an
+ * attachment it cannot deliver, a blocked composer, an empty message), so the
+ * caller can take the optimistic message back instead of showing it as sent.
+ */
+export class RpcResponseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RpcResponseError';
+  }
+}
+
 interface PendingReq {
   resolve: (value: unknown) => void;
   reject: (reason: unknown) => void;
@@ -259,7 +273,7 @@ export function useWebSocket(): UseWebSocketReturn {
               delete timeoutsRef.current[response.id];
             }
             if (response.ok) p.resolve(response.payload);
-            else p.reject(new Error(response.error?.message || 'request failed'));
+            else p.reject(new RpcResponseError(response.error?.message || 'request failed'));
           }
           return;
         }

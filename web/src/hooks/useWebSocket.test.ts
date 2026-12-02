@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { useWebSocket } from './useWebSocket';
+import { useWebSocket, RpcResponseError } from './useWebSocket';
 
 class MockWebSocket {
   static CONNECTING = 0;
@@ -647,6 +647,58 @@ describe('useWebSocket', () => {
 
       expect(rpcError).not.toBeNull();
       expect(rpcError?.message).toBe('Not connected');
+    });
+
+    it("rejects with RpcResponseError carrying the gateway's own message when it answers ok:false", async () => {
+      const wsInstances: MockWebSocket[] = [];
+      const OriginalMockWS = MockWebSocket;
+      (globalThis as unknown as { WebSocket: typeof MockWebSocket }).WebSocket = class extends OriginalMockWS {
+        constructor(url: string) {
+          super(url);
+          wsInstances.push(this);
+          this.readyState = MockWebSocket.OPEN;
+        }
+      };
+
+      const { result } = renderHook(() => useWebSocket());
+      act(() => {
+        result.current.connect().catch(() => {});
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      act(() => {
+        simulateAuthHandshake(wsInstances[0]);
+      });
+
+      let rpcError: unknown = null;
+      act(() => {
+        result.current.rpc('chat.send', { message: 'hi' }).catch((e: unknown) => {
+          rpcError = e;
+        });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      const sent = wsInstances[0].sentMessages
+        .map((m) => JSON.parse(m) as { id: string; method: string })
+        .find((m) => m.method === 'chat.send');
+      expect(sent).toBeDefined();
+      act(() => {
+        wsInstances[0].simulateMessage({
+          type: 'res',
+          id: sent?.id,
+          ok: false,
+          error: { message: "'tile.png' is an image and cannot be delivered" },
+        });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(rpcError).toBeInstanceOf(RpcResponseError);
+      expect((rpcError as Error).message).toBe("'tile.png' is an image and cannot be delivered");
     });
 
     it('should handle RPC with params', async () => {
