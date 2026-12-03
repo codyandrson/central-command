@@ -22,7 +22,7 @@
 #   Columns:  <registry-key> <path> <constraint> <locked-tag> <locked-digest> <component>
 #     registry-key  dockerio | ghcr | mcr  → CC_REGISTRY_DOCKERIO / _GHCR / _MCR
 #     path          the repository path, WITHOUT a tag
-#     constraint    the VERSION SERIES only (16, 5.26, 7, v1.110): a tag
+#     constraint    the VERSION SERIES only (16, 5.26, 7, v1.112): a tag
 #                   fits when it equals it or continues it at a non-digit
 #                   (16 admits 16.10, not 160). The FLAVOUR comes from the
 #                   locked tag and a substitute must keep it: 7-alpine admits
@@ -78,11 +78,12 @@
 dockerio  library/postgres            16                    16.16-trixie       -                                                                        core
 dockerio  library/neo4j               5.26                  5.26.33            sha256:51d0314ef86074f519003da8dd4daaa9fff72b8479672b742d7cab7f3064e3ed  core
 # LiteLLM is locked to an exact version + digest (was the rolling main-stable
-# channel until 2026-11-21): v1.110.2, the multi-arch index digest. The
-# constraint v1.110 lets a mirror substitute a newer v1.110.x only; v1.111 and
-# later are a new series to test. v1.110.0 and v1.110.1 must never be served
-# in place of the lock (a memory-growth bug in both).
-ghcr      berriai/litellm-database    v1.110                v1.110.2           sha256:3b239acc68e601c436e5feeec7ca0f01a41cd5dffe50975142b7fa7155c1b2ff  core
+# channel until 2026-11-21): v1.112.1, the multi-arch index digest, locked
+# 2026-12-02 (was litellm-database v1.110.2; upstream stopped publishing that
+# image at 1.111 and the one image is berriai/litellm, run as uid 65532). The
+# constraint v1.112 lets a mirror substitute a newer v1.112.x only; v1.113 and
+# later are a new series to test.
+ghcr      berriai/litellm             v1.112                v1.112.1           sha256:2a7674629d3fe9307c7906a2d72488de6a875e27228fbe0332756753ec4d24b2  core
 dockerio  n8nio/n8n                   2                     2.48.7             sha256:fabce3e9678a07d2dde83bd8f5124017f3ec457d0a3fc6b63bb4cec465d63861  n8n
 dockerio  library/python              3.12                  3.12-slim-trixie   -                                                                        sandbox-base
 mcr       playwright/python           v1.64                 v1.64.1-noble      sha256:330d401ae23c905896a0c26c66c36fc971b621519e7b11b435a8328d7bf6e031  crawler-base

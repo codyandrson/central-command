@@ -134,7 +134,7 @@ class Stack:
             "CC_ENABLE_PGWEB": "0",
             "CC_IMG_POSTGRES": "docker.io/library/postgres:16.16-trixie",
             "CC_IMG_NEO4J": "docker.io/library/neo4j:5.26.33",
-            "CC_IMG_BERRIAI_LITELLM_DATABASE": "ghcr.io/berriai/litellm-database:main-stable",
+            "CC_IMG_BERRIAI_LITELLM": "ghcr.io/berriai/litellm:main-stable",
         }
         self.write_env()
         setup = self.single / "setup.sh"
@@ -160,7 +160,7 @@ class Stack:
         self.refs = {
             "postgres": "docker.io/library/postgres:16.16-trixie",
             "litellm-db": "docker.io/library/postgres:16.16-trixie",
-            "litellm": "ghcr.io/berriai/litellm-database:main-stable",
+            "litellm": "ghcr.io/berriai/litellm:main-stable",
             "neo4j": "docker.io/library/neo4j:5.26.33",
             "crawler": "localhost/cc-crawler:1",
         }
@@ -440,10 +440,10 @@ def test_id_spellings_and_a_digest_pinned_ref_agree(stack: Stack):
     an operator pin by digest all resolve to the same answer."""
     stack.containers["postgres"] = "sha256:" + OLD
     stack.containers["neo4j"] = OLD[:12]
-    pin = "ghcr.io/berriai/litellm-database@sha256:" + "e" * 64
-    stack.env_lines["CC_IMG_BERRIAI_LITELLM_DATABASE"] = pin
+    pin = "ghcr.io/berriai/litellm@sha256:" + "e" * 64
+    stack.env_lines["CC_IMG_BERRIAI_LITELLM"] = pin
     stack.write_env()
-    stack.images["ghcr.io/berriai/litellm-database:<none>"] = (
+    stack.images["ghcr.io/berriai/litellm:<none>"] = (
         "sha256:" + "e" * 64,
         "sha256:" + OLD,
     )
@@ -465,7 +465,7 @@ def test_podman_that_cannot_be_asked_is_never_current(stack: Stack):
 @drives_installer
 def test_the_up_litellm_probe_reads_false_on_a_stale_pair_member(stack: Stack):
     assert stack.call("p_up_litellm").returncode == 0
-    stack.rebuild("ghcr.io/berriai/litellm-database:main-stable")
+    stack.rebuild("ghcr.io/berriai/litellm:main-stable")
     assert stack.call("p_up_litellm").returncode != 0, (
         "a done llm/up-litellm row hid a container on an image its ref no longer names"
     )

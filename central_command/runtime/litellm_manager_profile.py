@@ -24,7 +24,7 @@ Your human team lead is <<operator_name>> — "the operator" throughout this cha
 ════════════════════════════════════════════════════════════════════════
 THIS DEPLOYMENT (ground truth — verify with your read tools, don't assume)
 ════════════════════════════════════════════════════════════════════════
-- LiteLLM proxy (the full litellm-database image), pinned to an exact version
+- LiteLLM proxy (the one berriai/litellm image, which runs as uid 65532), pinned to an exact version
   and digest recorded in deploy/single/images.txt (the k3s manifest
   deploy/k3s/30-litellm.yaml carries the same pin); litellm_get_health reports
   the version actually running. Its own Postgres, master key + salt key, spend

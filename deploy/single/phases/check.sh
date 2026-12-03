@@ -177,6 +177,14 @@ validate_answers() {
     pass "provider-in-env" "no retired upstream-provider settings in .env"
   fi
 
+  # The proxy image's key was renamed with its repository (v2.145.0: upstream
+  # publishes berriai/litellm only, from 1.111). Nothing reads the old key, so
+  # a value left under it, an operator's mirror pin above all, would be
+  # ignored without a word. Say so, and name the key that is read now.
+  if [[ -n "${CC_IMG_BERRIAI_LITELLM_DATABASE:-}" ]]; then
+    warn "retired-image-key" "CC_IMG_BERRIAI_LITELLM_DATABASE is no longer read: the LiteLLM proxy image is berriai/litellm now and its key is CC_IMG_BERRIAI_LITELLM. A value the installer wrote can simply be deleted from $ENV_FILE; a pin you set by hand (a mirror that renames paths) must be set again under CC_IMG_BERRIAI_LITELLM, naming the mirror's copy of berriai/litellm"
+  fi
+
   validate_run_modes
 
   validate_ports
@@ -716,6 +724,26 @@ check_ca_bundle_covers_everything() {
   fi
 }
 
+# The LiteLLM proxy image runs as uid 65532 since v2.145.0 (upstream's one
+# image, from 1.111; the image before it ran as root), and it reads the bundle
+# through a read-only bind mount. On a host with no podman machine the mount
+# source is the operator's own file, so a bundle only its owner can read
+# (0600) is one the proxy cannot open: measured 2026-12-02, "Permission
+# denied". With a machine the source is the copy the machine phase installs,
+# which is world-readable, so there is nothing to check there.
+check_ca_bundle_container_readable() {
+  local ca; ca="$(q_unquote "$(get_kv "$ENV_FILE" CC_CA_BUNDLE)")"
+  [[ -n "$ca" && -r "$ca" ]] || return 0
+  [[ -z "$(machine_name)" ]] || return 0
+  local mode; mode="$(stat -c '%a' "$ca" 2>/dev/null)" || return 0
+  [[ "$mode" =~ ^[0-7]+$ ]] || return 0
+  if (( (8#$mode & 4) == 0 )); then
+    warn "ca-bundle-mode" "CC_CA_BUNDLE ($ca) is mode $mode, not readable by other users — the LiteLLM proxy container runs as uid 65532 and will not be able to open it, so its calls to the model endpoint would fail on certificates. Fix: chmod o+r '$ca' (a CA bundle holds public certificates, no secret)"
+  else
+    pass "ca-bundle-mode" "CC_CA_BUNDLE is readable by the proxy container's non-root user (mode $mode)"
+  fi
+}
+
 check_required_keys() {
   local k blank=""
   for k in "${CC_GENERATED_KEYS[@]}"; do
@@ -728,6 +756,7 @@ check_required_keys() {
   fi
 
   check_ca_bundle_covers_everything
+  check_ca_bundle_container_readable
 
   # Everything else an answer file must carry is the SCHEMA's business now
   # (v2.45.0, design record D6): questions.tsv is the one list, so a key that

@@ -132,7 +132,7 @@ the dry gate: it runs nine sections that change nothing (`./setup.sh check
 10. `fetch/resolve-images`: Resolve every images.txt row against the registry that will serve it and write the refs into .env.
 11. `fetch/image-postgres`: Pull the spine's Postgres image.
 12. `fetch/image-neo4j`: Pull the knowledge graph's Neo4j image.
-13. `fetch/image-berriai_litellm_database`: Pull the LiteLLM proxy image.
+13. `fetch/image-berriai_litellm`: Pull the LiteLLM proxy image.
 14. `fetch/image-n8nio_n8n`: Pull the n8n image, when `CC_ENABLE_N8N=1`.
 15. `fetch/image-python`: Pull the base image the sandbox image is built from, when `CC_ENABLE_SANDBOX=1`.
 16. `fetch/image-playwright_python`: Pull the base image the crawler image is built from, when `CC_ENABLE_CRAWLER=1`.

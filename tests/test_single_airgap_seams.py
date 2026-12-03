@@ -29,6 +29,7 @@ from __future__ import annotations
 import pathlib
 import re
 import subprocess
+import sys
 import uuid
 
 import pytest
@@ -1430,3 +1431,69 @@ def test_the_app_phase_derives_the_proxy_url_the_app_dials():
     assert "for k in CC_LLM_BASE_URL CC_DEFAULT_MODEL CC_LLM_API_KEY" in src, (
         "status must check CC_LLM_BASE_URL and CC_DEFAULT_MODEL too"
     )
+
+
+# ── v2.145.0: the proxy image is berriai/litellm and runs as uid 65532 ──────
+def _check_fn_harness(
+    env_file: pathlib.Path, call: str, anchor: str, end: str, pre: str = ""
+) -> str:
+    """Lift one stretch of the check phase out by anchor and run it, as above."""
+    text = installer_source()
+    start = text.index(anchor)
+    body = text[start : text.index(end, start)]
+    script = f"""
+set -uo pipefail
+ENV_FILE="{env_file}"
+. "{ROOT}/deploy/env-lib.sh"
+. "{SINGLE}/questions-lib.sh"
+get_kv() {{ cc_get_kv "$@"; }}
+warn() {{ printf 'WARN %s: %s\\n' "$1" "$2"; }}
+pass() {{ printf 'PASS %s: %s\\n' "$1" "$2"; }}
+{pre}
+{body}
+{call}
+"""
+    return subprocess.run(
+        [BASH, "-c", script], capture_output=True, text=True, timeout=60
+    ).stdout.strip()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+def test_a_ca_bundle_the_non_root_proxy_cannot_read_is_a_warn(tmp_path):
+    """The proxy container runs as uid 65532 and reads CC_CA_BUNDLE through a
+    bind mount: on a host with no podman machine an owner-only file is one it
+    cannot open. With a machine the mounted copy is the machine phase's."""
+    ca = tmp_path / "ca.pem"
+    ca.write_text("-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n")
+    env = tmp_path / ".env"
+    env.write_text(f"CC_CA_BUNDLE={ca}\n")
+    args = (
+        env,
+        "check_ca_bundle_container_readable",
+        "check_ca_bundle_container_readable() {",
+        "\ncheck_required_keys() {",
+    )
+    ca.chmod(0o600)
+    out = _check_fn_harness(*args, pre="machine_name() { :; }")
+    assert out.startswith("WARN ca-bundle-mode:"), out
+    assert "65532" in out and "chmod o+r" in out
+    assert _check_fn_harness(*args, pre="machine_name() { echo m; }") == ""
+    ca.chmod(0o644)
+    out = _check_fn_harness(*args, pre="machine_name() { :; }")
+    assert out.startswith("PASS ca-bundle-mode:"), out
+    env.write_text("CC_CA_BUNDLE=\n")
+    assert _check_fn_harness(*args, pre="machine_name() { :; }") == ""
+
+
+def test_the_retired_proxy_image_key_is_called_out(tmp_path):
+    """Nothing reads CC_IMG_BERRIAI_LITELLM_DATABASE any more; a value left
+    under it (an operator's mirror pin above all) must not be ignored silently."""
+    env = tmp_path / ".env"
+    env.write_text("")
+    args = (env, ":", "  # The proxy image's key was renamed", "\n  validate_run_modes")
+    out = _check_fn_harness(
+        *args, pre="CC_IMG_BERRIAI_LITELLM_DATABASE=registry.corp.example/x/litellm-database:v1"
+    )
+    assert out.startswith("WARN retired-image-key:"), out
+    assert "CC_IMG_BERRIAI_LITELLM " in out or "CC_IMG_BERRIAI_LITELLM," in out
+    assert _check_fn_harness(*args, pre="CC_IMG_BERRIAI_LITELLM_DATABASE=") == ""

@@ -125,7 +125,8 @@ litellm_settings:
 # /fallback) by `policy.py --apply`. tests/test_litellm_policy.py fails if a
 # fallbacks block reappears here.
 #
-# FILE-OWNED KEYS (LiteLLM 1.110.2, measured 2026-11-21): a key NAMED here wins
+# FILE-OWNED KEYS (LiteLLM 1.110.2, measured 2026-11-21; the same on 1.112.1,
+# measured 2026-12-02, cooldown off included): a key NAMED here wins
 # over the database copy, and `POST /config/update` answers 400 "router_settings
 # key '<name>' is set in the config file and cannot be changed here" for it
 # (keys this file does not name stay writable in the database; the startup log

@@ -4,6 +4,60 @@ Public what-changed record for Central Command. One entry per release or
 notable landing, newest first. The development journal behind these entries
 (incidents, milestone write-ups) is a private instance document.
 
+## 2026-12-02 — v2.145.0: the LiteLLM proxy moves from 1.110.2 to 1.112.1, on upstream's one image
+
+- **Why.** 1.112.1 is the newest stable release. It is the first pin past GHSA-w5h5-479w-p5hx (a
+  JWT or SSO sign-in by email fallback, fixed in 1.111.0; a deployment that signs in with the UI
+  password or the master key was not exposed), and it carries the 1.110.3 to 1.112.1 fixes. No
+  advisory published to date names 1.112.1.
+- **The image has a new name.** From 1.111 upstream publishes one image, `ghcr.io/berriai/litellm`,
+  and `litellm-database` is not published for 1.111 or later. The k3s manifest pins `berriai/litellm:v1.112.1` by
+  digest; `deploy/single/images.txt` locks it with constraint `v1.112`, and the single-node key is
+  `CC_IMG_BERRIAI_LITELLM` (step `fetch/image-berriai_litellm`). **A site that mirrors images needs
+  `berriai/litellm:v1.112.1` in its ghcr mirror before it updates.** The image is 3.2 GB (1.8 GB
+  before). `CC_IMG_BERRIAI_LITELLM_DATABASE` is no longer read: `check` prints a WARN when it is
+  still set, because a pin set by hand under it (a mirror that renames paths) has to be set again
+  under the new key. The installer's own value under the old key is dead and can be deleted.
+- **The image runs as uid 65532, not root.** The same arguments start it (`--config`, `--port`), the
+  config mount is read-only as before and nothing here writes into the container. One consequence:
+  on a single-node host with no podman machine the proxy reads `CC_CA_BUNDLE` straight from the
+  operator's file, and a file only its owner can read (0600) is refused ("Permission denied",
+  measured). `check` now says so (`ca-bundle-mode`, a WARN with the `chmod o+r` remedy). With a
+  podman machine the mounted copy is the one the machine phase installs, which any user can read.
+- **Rehearsed on a copy of a deployment's proxy database (5.7 GB, 274,000 request-log rows), on a
+  network with no egress.** 32 migrations ran and the proxy answered 49 seconds after the container
+  started. Every model row, virtual key, stored credential and settings row was byte-identical
+  afterwards, no table was dropped (14 added), a real virtual key still verified, and the stored
+  provider credential and one written by 1.112.1 both decrypt through
+  `integrations/litellm_credstore.py` with the unchanged salt key. A new database starts in 58
+  seconds, or 125 with no egress (the cost-map fetch has to time out first), so the k3s start-up
+  probe now allows 360 seconds (was 210).
+- **Compared call for call with 1.110.2 on the same data, with a stand-in model server.** The same
+  on both: HTTP 429 with no `Retry-After` at a deployment's `max_parallel_requests` (the audio routes
+  still retry it for about five seconds first), so the first-in-first-out lines of v2.110.0 stay
+  as they are; cooldown off; `cancel_on_disconnect` (the upstream request closed two seconds after
+  the client left); the cache answering chat and leaving embeddings out; the config file owning the
+  keys it names (400 from the settings API); `chat_template_kwargs` reaching the model server on
+  every request; the request and the answer for streaming with usage, tool calls, a JSON schema
+  response format, `logprobs`, `/rerank` on a `cohere/` row and transcription; every call
+  `integrations/litellm.py` makes (models, keys, teams, fallbacks, credentials, health, the model
+  probe, usage, and the MCP register, grant, list, call and revoke chain with a virtual key).
+- **Memory.** The proxy idles at about 1.1 GiB on that database (1.110.2: about 0.6 GiB) and stayed
+  flat over 3,000 requests. The 6 GiB limit is unchanged.
+- **Rolling back.** The 1.110.2 image started on the migrated database in 30 seconds, served, and
+  changed nothing in it (it logs that the database holds newer migrations), so the k3s updater's
+  image-only rollback holds. The clean way back is the pre-update proxy database dump with the old
+  image.
+- **Found on the way, not changed here.** `GET /spend/logs` with no filter (what
+  `litellm.get_spend` asks for) returns the 10,000 newest rows with their stored prompts: 400 MB on
+  that database, about 75 seconds, and enough memory to reach the 6 GiB limit. Both versions were
+  killed by it in the rehearsal (1.110.2 on its second call; on 1.112.1 the kill took the database
+  engine process, which restarted). The cockpit's usage page does not use it.
+- **Not verified here:** a real model server or provider behind the new proxy (the rehearsal had no
+  egress), the single-node profile on podman, the admin UI in a browser, and the `/anthropic`
+  pass-through. The note in `docs/vendor/litellm` still names v1.110.2 and changes at the next refetch.
+- No schema or unit change.
+
 ## 2026-12-02 — v2.144.0: every email is considered, sent mail included
 
 - **The feed and the backlog sweep list every place but drafts** (DL-240). They listed the inbox

@@ -24,7 +24,7 @@
 #     resolve-images                     run    p_resolve_images
 #     image-postgres                     run    p_image_postgres
 #     image-neo4j                        run    p_image_neo4j
-#     image-berriai_litellm_database     run    p_image_berriai_litellm_database
+#     image-berriai_litellm              run    p_image_berriai_litellm
 #     image-n8nio_n8n                    run    p_image_n8nio_n8n
 #     image-python                       run    p_image_python
 #     image-playwright_python            run    p_image_playwright_python
@@ -385,8 +385,8 @@ p_image_neo4j() {
   p_img CC_IMG_NEO4J
 }
 
-p_image_berriai_litellm_database() {
-  p_img CC_IMG_BERRIAI_LITELLM_DATABASE
+p_image_berriai_litellm() {
+  p_img CC_IMG_BERRIAI_LITELLM
 }
 
 p_image_n8nio_n8n() {

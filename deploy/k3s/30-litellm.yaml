@@ -160,16 +160,21 @@ spec:
       containers:
         - name: litellm
           # Pinned to a version AND its digest (the multi-arch index, amd64 +
-          # arm64): v1.110.2, 2026-11-21 (was 1.98.0, main-stable digest
-          # 5ead13ed…). Bumping this is a deliberate act, never a pull of a
-          # moving tag. NOT v1.110.0 or v1.110.1: a memory-growth bug in both
-          # (the 6Gi limit below is the backstop, not the fix). 82 migrations
-          # run at the first start on an existing database (measured ~2 s, plus
-          # two request-log index builds, ~5 s on a 3.5 GB database); the old
-          # image still starts and serves on the migrated schema, so the
-          # updater's image-only rollback holds, and the clean rollback is the
-          # pre-update database dump plus the old image.
-          image: ghcr.io/berriai/litellm-database:v1.110.2@sha256:3b239acc68e601c436e5feeec7ca0f01a41cd5dffe50975142b7fa7155c1b2ff
+          # arm64): v1.112.1, 2026-12-02 (was litellm-database:v1.110.2,
+          # 2026-11-21, and 1.98.0 before that). Upstream stopped publishing
+          # the litellm-database image at 1.111: the one image is
+          # berriai/litellm, and it runs as uid 65532 (non-root). Bumping this
+          # is a deliberate act, never a pull of a moving tag. Rehearsed
+          # 2026-12-02 on a copy of a deployment's proxy database (5.7 GB):
+          # 32 migrations ran at the first start and the proxy answered 49 s
+          # after the container started; a brand-new database with no egress
+          # took 125 s (265 migrations, and the cost-map fetch times out
+          # first). The 1.110.2 image still starts and serves on the migrated
+          # schema and changes nothing in it, so the updater's image-only
+          # rollback holds, and the clean rollback is the pre-update database
+          # dump plus the old image. The proxy idles at about 1.1 GiB on that
+          # database (1.110.2: about 0.6 GiB), flat over 3,000 requests.
+          image: ghcr.io/berriai/litellm:v1.112.1@sha256:2a7674629d3fe9307c7906a2d72488de6a875e27228fbe0332756753ec4d24b2
           args: ["--config", "/app/config.yaml", "--port", "4000"]
           ports:
             - name: http
@@ -222,17 +227,19 @@ spec:
               subPath: config.yaml
               readOnly: true
           # Start-up is its own probe: the first start after an image bump runs
-          # the Prisma migrations before the port opens (ready at 55-68 s on a
-          # loaded Pi, 63-107 s for the old image; measured 2026-11-21). The
-          # kubelet holds readiness and liveness off until this passes, and
-          # restarts the container only after 21 x 10 s = 210 s without an
-          # answer (~3x the worst measured start), so a slow migration is not
-          # read as a dead proxy by the liveness probe's own budget.
+          # the Prisma migrations before the port opens. Measured starts: 49 s
+          # on a migrated copy of a deployment's database and 58 s on a new one
+          # (1.112.1, 2026-12-02), 125 s on a new database with no egress (the
+          # cost-map fetch has to time out first). The kubelet holds readiness
+          # and liveness off until this passes, and restarts the container
+          # only after 36 x 10 s = 360 s without an answer (about 3x the worst
+          # measured start), so a slow migration is not read as a dead proxy
+          # by the liveness probe's own budget.
           startupProbe:
             httpGet: {path: /health/liveliness, port: 4000}
             periodSeconds: 10
             timeoutSeconds: 5
-            failureThreshold: 21
+            failureThreshold: 36
           readinessProbe:
             httpGet: {path: /health/liveliness, port: 4000}
             initialDelaySeconds: 30

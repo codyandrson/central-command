@@ -120,7 +120,7 @@ services:
 
   litellm:
     container_name: ${CC_POD_PREFIX:-cc-}litellm
-    image: ${CC_IMG_BERRIAI_LITELLM_DATABASE:-ghcr.io/berriai/litellm-database:v1.110.2}
+    image: ${CC_IMG_BERRIAI_LITELLM:-ghcr.io/berriai/litellm:v1.112.1}
     restart: always
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     depends_on:
